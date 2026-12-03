@@ -11,7 +11,9 @@
     <link data-trunk rel="copy-file" href="sw.js" />
     <link data-trunk rel="copy-dir" href="icons" />
     <link rel="manifest" href="manifest.webmanifest" />
+    <!-- Android / desktop PWA chrome. Safari 26 ignores it and samples the page background instead. -->
     <meta name="theme-color" content="#16161b" />
+    <meta name="color-scheme" content="dark light" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Sudoku" />
@@ -22,18 +24,25 @@
     <link data-trunk rel="rust" data-bin="sudoku-web" data-bindgen-target="web" data-wasm-opt="0" />
     <style>
       /*
-       * Full-height layout that also works in the iOS home-screen app.
-       * With viewport-fit=cover + a translucent status bar, iOS standalone mode starts
-       * the page under the status bar but sizes `100%`/`100svh`/`100dvh` (and the
-       * layout viewport used by `position: fixed`) to the screen *minus* the status
-       * bar, leaving a dead/clipped strip at the bottom. So: no `position: fixed` on
-       * html/body, `100vh` by default and `100lvh` in standalone mode. A script below
-       * corrects any remaining shortfall via --app-height.
+       * The whole UI is one canvas that must cover exactly the area the user can see.
+       *
+       * Browser tab (Safari, Chrome, Firefox; phone, tablet, desktop): `100dvh`, the
+       * height *between* the browser's toolbars. `100vh` is the height with the
+       * toolbars collapsed, but they never collapse here (the page doesn't scroll), so
+       * with `100vh` the bottom of the app (tab bar, number pad) ends up under Safari's
+       * floating Liquid Glass bar or Chrome's toolbar.
+       *
+       * iOS/iPadOS home-screen app: WebKit bug 301108/301994 (iOS 26+). With
+       * viewport-fit=cover + a translucent status bar the page starts under the status
+       * bar, but `100%`/`100dvh`/`100svh` are short by the top safe-area inset, leaving
+       * a dead strip at the bottom. Only `100lvh` measures the full screen. Scoped to
+       * WebKit on touch devices so Android and desktop installed apps keep `100dvh`.
        */
       html, body {
         margin: 0; padding: 0; overflow: hidden;
         width: 100%;
         height: 100vh;
+        height: 100dvh;
         background: #16161b;
         overscroll-behavior: none;
         -webkit-user-select: none; user-select: none;
@@ -41,8 +50,8 @@
         -webkit-tap-highlight-color: transparent;
         -webkit-text-size-adjust: 100%;
       }
-      @media (display-mode: standalone) {
-        @supports (height: 100lvh) {
+      @media (display-mode: standalone), (display-mode: fullscreen) {
+        @supports (-webkit-touch-callout: none) and (height: 100lvh) {
           html, body { height: 100lvh; }
         }
       }
@@ -51,12 +60,14 @@
         display: block; width: 100%; height: 100%;
         touch-action: none; outline: none;
       }
+      /* Zero-width, so Safari 26 never samples it for toolbar tinting. */
       #safe-probe {
         position: fixed; top: 0; left: 0; width: 0; height: 0; visibility: hidden; pointer-events: none;
-        padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
+        padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+                 env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
       }
       #loading {
-        position: fixed; inset: 0; display: grid; place-items: center;
+        position: absolute; inset: 0; display: grid; place-items: center;
         pointer-events: none;
       }
       #loading div {
@@ -70,24 +81,26 @@
       body:has(canvas) #loading { display: none; }
     </style>
     <script>
-      // Size the page and publish the notch / home-indicator insets for the Rust UI.
+      // Size the page and publish the safe-area insets (notch, Dynamic Island, home
+      // indicator, rounded corners in landscape) for the Rust UI.
       (function () {
         var root = document.documentElement;
-        function standalone() {
-          return window.navigator.standalone === true ||
-            (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
-        }
-        // Safety net for the iOS standalone viewport bug (see the CSS comment): if the
-        // page still ends above the bottom of the screen, size it to the screen.
+        // Last-resort fix for the iOS home-screen bug described above, for WebKit builds
+        // where even `100lvh` comes up short. Only for iOS/iPadOS home-screen apps
+        // (`navigator.standalone` exists nowhere else) and only when the app fills the
+        // whole screen: an iPad window in Split View / Stage Manager is smaller than the
+        // screen on purpose, and Android/desktop `screen` sizes include system bars.
         function fixHeight() {
-          if (!standalone() || !window.screen) return;
           root.classList.remove("app-height-fix");
-          var portrait = !window.matchMedia || window.matchMedia("(orientation: portrait)").matches;
-          // iOS reports the screen size in portrait regardless of orientation.
-          var full = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+          if (window.navigator.standalone !== true || !window.screen) return;
+          var a = screen.width, b = screen.height;
+          var landscape = window.innerWidth > window.innerHeight;
+          var fullW = landscape ? Math.max(a, b) : Math.min(a, b);
+          var fullH = landscape ? Math.min(a, b) : Math.max(a, b);
+          if (Math.abs(window.innerWidth - fullW) > 2) return;
           var current = root.getBoundingClientRect().height;
-          if (current + 1 < full) {
-            root.style.setProperty("--app-height", full + "px");
+          if (current + 1 < fullH) {
+            root.style.setProperty("--app-height", fullH + "px");
             root.classList.add("app-height-fix");
           }
         }
@@ -97,14 +110,82 @@
           if (!probe) return;
           var cs = getComputedStyle(probe);
           window.__safeTop = parseFloat(cs.paddingTop) || 0;
+          window.__safeRight = parseFloat(cs.paddingRight) || 0;
           window.__safeBottom = parseFloat(cs.paddingBottom) || 0;
+          window.__safeLeft = parseFloat(cs.paddingLeft) || 0;
         }
         window.addEventListener("resize", update);
         window.addEventListener("orientationchange", function () { setTimeout(update, 300); });
+        if (window.visualViewport) window.visualViewport.addEventListener("resize", update);
+        window.addEventListener("pageshow", update);
         document.addEventListener("DOMContentLoaded", update);
         // iOS sometimes reports env(safe-area-inset-*) late on a cold start.
         [0, 100, 500, 1000].forEach(function (ms) { setTimeout(update, ms); });
       })();
+      // Haptics for the Rust UI: `__haptic(kind)` with kind = light | medium | error | success.
+      // Android has navigator.vibrate. iOS has no vibration API, but since iOS 18 toggling a
+      // <input type=checkbox switch> plays the system haptic, also from a label click made
+      // inside a user gesture (the Rust side calls this from the touch handler itself).
+      (function () {
+        var coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+        var canVibrate = coarse && typeof navigator.vibrate === "function";
+        var iosSwitch = !canVibrate && typeof CSS !== "undefined" && CSS.supports &&
+          CSS.supports("-webkit-touch-callout", "none") && "switch" in HTMLInputElement.prototype;
+        window.__hasHaptics = canVibrate || iosSwitch;
+        function tick() {
+          var label = document.createElement("label");
+          label.setAttribute("aria-hidden", "true");
+          label.style.display = "none";
+          var input = document.createElement("input");
+          input.type = "checkbox";
+          input.setAttribute("switch", "");
+          label.appendChild(input);
+          document.head.appendChild(label);
+          label.click();
+          document.head.removeChild(label);
+        }
+        var vibrate = { light: 8, medium: 18, error: [30, 60, 30], success: [15, 50, 15, 50, 30] };
+        var ticks = { light: 1, medium: 1, error: 2, success: 2 };
+        window.__haptic = function (kind) {
+          try {
+            if (canVibrate) navigator.vibrate(vibrate[kind] || 8);
+            else if (iosSwitch) for (var i = 0; i < (ticks[kind] || 1); i++) {
+              if (i === 0) tick(); else setTimeout(tick, i * 110);
+            }
+          } catch (e) {}
+        };
+      })();
+
+      // Screen Wake Lock for the Rust UI: `__keepAwake(true)` while a game is being played.
+      // The browser drops the lock whenever the page is hidden, so it is re-acquired when the
+      // page comes back, and on the next touch in case a request was refused without one.
+      (function () {
+        var supported = "wakeLock" in navigator;
+        var want = false, lock = null, pending = false;
+        window.__hasWakeLock = supported;
+        function release() {
+          if (lock) { var l = lock; lock = null; l.release().catch(function () {}); }
+        }
+        function acquire() {
+          if (!supported || !want || lock || pending || document.visibilityState !== "visible") return;
+          pending = true;
+          navigator.wakeLock.request("screen").then(function (l) {
+            pending = false;
+            lock = l;
+            l.addEventListener("release", function () { if (lock === l) lock = null; });
+            if (!want) release();
+          }).catch(function () { pending = false; });
+        }
+        window.__keepAwake = function (on) { want = !!on; if (want) acquire(); else release(); };
+        document.addEventListener("visibilitychange", acquire);
+        window.addEventListener("pointerdown", acquire, { capture: true, passive: true });
+      })();
+
+      // Ask the browser not to evict the save (localStorage) under storage pressure.
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persisted().then(function (p) { return p || navigator.storage.persist(); }).catch(function () {});
+      }
+
       if ("serviceWorker" in navigator && window.isSecureContext) {
         window.addEventListener("load", function () {
           navigator.serviceWorker.register("./sw.js").catch(function (e) { console.warn("SW registration failed", e); });

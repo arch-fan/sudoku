@@ -3,6 +3,41 @@
 
 use crate::i18n::Lang;
 
+/// Kinds of haptic feedback, from a tick to an alert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Haptic {
+    /// A digit placed or a control toggled.
+    Light,
+    /// A row, column or box completed.
+    Medium,
+    /// A mistake or a lost game.
+    Error,
+    /// A won game.
+    Success,
+}
+
+impl Haptic {
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+    fn name(self) -> &'static str {
+        match self {
+            Haptic::Light => "light",
+            Haptic::Medium => "medium",
+            Haptic::Error => "error",
+            Haptic::Success => "success",
+        }
+    }
+}
+
+/// Insets (CSS px) of the notch, Dynamic Island, home indicator and rounded
+/// corners: content should stay inside them.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SafeArea {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
 #[cfg(not(target_family = "wasm"))]
 mod imp {
     use super::*;
@@ -34,9 +69,21 @@ mod imp {
 
     pub fn set_chrome_color(_rgb: u32) {}
 
-    pub fn safe_area() -> (f32, f32) {
-        (0.0, 0.0)
+    pub fn safe_area() -> SafeArea {
+        SafeArea::default()
     }
+
+    pub fn has_haptics() -> bool {
+        false
+    }
+
+    pub fn haptic(_kind: Haptic) {}
+
+    pub fn has_wake_lock() -> bool {
+        false
+    }
+
+    pub fn keep_awake(_on: bool) {}
 }
 
 #[cfg(target_family = "wasm")]
@@ -66,27 +113,80 @@ mod imp {
             .unwrap_or_default()
     }
 
-    /// Matches the iOS status bar / browser UI to the current theme.
+    /// Matches the browser / status bar UI to the current theme.
+    ///
+    /// `theme-color` drives Android and desktop PWAs. Safari 26 ignores it and tints
+    /// its Liquid Glass bars from the page background instead, so both `<html>` and
+    /// `<body>` get the color: the strip behind Safari's floating toolbar (outside
+    /// the canvas) is painted by `<html>`.
     pub fn set_chrome_color(rgb: u32) {
         let Some(doc) = web_sys::window().and_then(|w| w.document()) else { return };
         let hex = format!("#{rgb:06x}");
         if let Ok(Some(meta)) = doc.query_selector("meta[name=theme-color]") {
             let _ = meta.set_attribute("content", &hex);
         }
+        let (r, g, b) = ((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
+        let scheme = if r * 299 + g * 587 + b * 114 > 128_000 { "light" } else { "dark" };
+        if let Some(root) = doc.document_element().and_then(|e| wasm_bindgen::JsCast::dyn_into::<web_sys::HtmlElement>(e).ok()) {
+            let _ = root.style().set_property("background", &hex);
+            let _ = root.style().set_property("color-scheme", scheme);
+        }
         if let Some(body) = doc.body() {
             let _ = body.style().set_property("background", &hex);
         }
     }
 
-    /// `(top, bottom)` safe-area insets in CSS px, published by index.html.
-    pub fn safe_area() -> (f32, f32) {
+    /// Safe-area insets in CSS px, published by index.html.
+    pub fn safe_area() -> SafeArea {
         let read = |name: &str| -> f32 {
             web_sys::window()
                 .and_then(|w| js_sys::Reflect::get(&w, &name.into()).ok())
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0) as f32
         };
-        (read("__safeTop"), read("__safeBottom"))
+        SafeArea { top: read("__safeTop"), right: read("__safeRight"), bottom: read("__safeBottom"), left: read("__safeLeft") }
+    }
+
+    /// Calls a helper function index.html puts on `window`.
+    fn call_js(name: &str, arg: &wasm_bindgen::JsValue) -> Option<wasm_bindgen::JsValue> {
+        use wasm_bindgen::JsCast;
+        let window = web_sys::window()?;
+        let f = js_sys::Reflect::get(&window, &name.into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
+        f.call1(&window, arg).ok()
+    }
+
+    fn js_flag(name: &str) -> bool {
+        web_sys::window()
+            .and_then(|w| js_sys::Reflect::get(&w, &name.into()).ok())
+            .is_some_and(|v| v.is_truthy())
+    }
+
+    /// Android vibrates; iOS 18+ has no vibration API but plays the system
+    /// haptic for a switch control, which index.html toggles off-screen.
+    pub fn has_haptics() -> bool {
+        js_flag("__hasHaptics")
+    }
+
+    /// Must run inside the input event handler that caused it: iOS only plays
+    /// the haptic during a user gesture.
+    pub fn haptic(kind: Haptic) {
+        call_js("__haptic", &kind.name().into());
+    }
+
+    pub fn has_wake_lock() -> bool {
+        js_flag("__hasWakeLock")
+    }
+
+    thread_local! {
+        static AWAKE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Screen Wake Lock: keeps the display on while `on`. Cheap to call every
+    /// frame; only changes reach the browser.
+    pub fn keep_awake(on: bool) {
+        if AWAKE.with(|a| a.replace(Some(on))) != Some(on) {
+            call_js("__keepAwake", &on.into());
+        }
     }
 }
 

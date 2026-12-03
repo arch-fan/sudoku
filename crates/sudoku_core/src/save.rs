@@ -23,9 +23,9 @@ pub(crate) struct GameRepr {
     scored: Vec<bool>,
     mistakes: u8,
     max_mistakes: u8,
-    hints_left: u8,
-    #[serde(default)]
-    hints_used: u8,
+    /// Kept under its old name so earlier saves still load.
+    #[serde(default, rename = "hints_used")]
+    tactics_used: u8,
     score: u32,
     streak: u32,
     elapsed_secs: u64,
@@ -58,8 +58,7 @@ impl From<Game> for GameRepr {
             scored: g.scored.to_vec(),
             mistakes: g.mistakes,
             max_mistakes: g.max_mistakes,
-            hints_left: g.hints_left,
-            hints_used: g.hints_used,
+            tactics_used: g.tactics_used,
             score: g.score,
             streak: g.streak,
             elapsed_secs: g.elapsed_secs,
@@ -98,8 +97,7 @@ impl TryFrom<GameRepr> for Game {
             .collect();
         game.mistakes = r.mistakes;
         game.max_mistakes = r.max_mistakes;
-        game.hints_left = r.hints_left;
-        game.hints_used = r.hints_used;
+        game.tactics_used = r.tactics_used;
         game.score = r.score;
         game.streak = r.streak;
         game.elapsed_secs = r.elapsed_secs;

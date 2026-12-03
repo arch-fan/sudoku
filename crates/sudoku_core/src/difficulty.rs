@@ -55,12 +55,4 @@ impl Difficulty {
             Difficulty::Extreme => 80,
         }
     }
-
-    pub fn hints(self) -> u8 {
-        match self {
-            Difficulty::Easy | Difficulty::Medium => 3,
-            Difficulty::Hard | Difficulty::Expert => 2,
-            Difficulty::Extreme => 1,
-        }
-    }
 }

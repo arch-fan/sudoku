@@ -12,6 +12,7 @@ use crate::anim::{self, ms};
 use crate::app::{Metrics, SudokuApp, Tab};
 use crate::assets::{Icon, icon};
 use crate::theme::{Theme, alpha, difficulty_color, mix};
+use crate::touch::{self, Zone};
 
 pub fn format_score(n: u32) -> String {
     let s = n.to_string();
@@ -169,7 +170,7 @@ impl SudokuApp {
             );
 
         // Progress bar driven by a spring so it glides on every correct move.
-        let track_w = m.board;
+        let track_w = m.panel_w;
         let bar = div().mt_2().h(px(4.)).w(track_w).rounded_full().bg(theme.surface).child(
             div().h_full().rounded_full().bg(theme.accent).with_spring(
                 "progress",
@@ -187,11 +188,11 @@ impl SudokuApp {
             .child(bar)
     }
 
-    /// Action row + number pad, or the guided hint card, in a fixed-height box.
+    /// Action row + number pad, or the tactic card, in a fixed-height box.
     pub fn render_controls(&self, m: &Metrics, cx: &mut Context<Self>) -> impl IntoElement {
         let height = m.actions_h + m.gap + m.pad_h;
-        let inner = if self.hint.is_some() {
-            self.render_hint_panel(m, cx).into_any_element()
+        let inner = if self.tactic.is_some() {
+            self.render_tactic_panel(m, cx).into_any_element()
         } else {
             div()
                 .size_full()
@@ -209,9 +210,7 @@ impl SudokuApp {
         let theme = *self.theme();
         let t = self.t();
         let notes_on = self.notes_mode;
-        let hints = self.game.hints_left;
         let can_undo = self.game.can_undo();
-        let no_hint_generation = self.no_hint_generation;
 
         let button = |k: usize,
                       id: &'static str,
@@ -224,7 +223,6 @@ impl SudokuApp {
                       cx: &mut Context<SudokuApp>|
          -> AnyElement {
             let color = if enabled { theme.text_muted } else { alpha(theme.text_muted, 0.4) };
-            let shake_generation = if k == 3 { no_hint_generation } else { 0 };
             div()
                 .id(id)
                 .flex_1()
@@ -247,11 +245,6 @@ impl SudokuApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .with_animation(
-                            anim::id("shake", k, shake_generation),
-                            gpui::Animation::new(ms(450)),
-                            |d, t| d.left(px(anim::shake(t) * 6.)),
-                        )
                         .child(icon(ic, px(30.), color).with_animation(
                             anim::id("act", k, generation),
                             gpui::Animation::new(ms(360)).with_easing(anim::ease_out_back),
@@ -283,6 +276,7 @@ impl SudokuApp {
         div()
             .h(m.actions_h)
             .flex_none()
+            .relative()
             .flex()
             .gap_1()
             .child(button(0, "undo", Icon::Undo, t.undo, None, can_undo, |t, cx| t.undo(cx), self.action_generation[0], cx))
@@ -298,26 +292,17 @@ impl SudokuApp {
                 self.action_generation[2],
                 cx,
             ))
-            .child(button(
-                3,
-                "hint",
-                Icon::Bulb,
-                t.hint,
-                Some((hints.to_string().into(), hints > 0)),
-                hints > 0,
-                |t, cx| t.hint(cx),
-                self.action_generation[3],
-                cx,
-            ))
+            .child(button(3, "tactic", Icon::Bulb, t.tactic, None, true, |t, cx| t.tactic(cx), self.action_generation[3], cx))
+            .child(touch::zone(Zone::Actions))
     }
 
     fn render_numpad(&self, m: &Metrics, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *self.theme();
-        let key_w = f32::from(m.board) / 9.0;
         let fs = m.pad_font;
         let notes = self.notes_mode;
+        let cols = m.pad_cols as u8;
 
-        div().h(m.pad_h).flex_none().flex().children((1..=9u8).map(|d| {
+        let key = |d: u8, cx: &mut Context<Self>| {
             let remaining = 9usize.saturating_sub(self.game.digit_count(d));
             let done = remaining == 0;
             let generation = self.pad_generation[d as usize];
@@ -325,12 +310,12 @@ impl SudokuApp {
             let pulse = alpha(theme.accent, 0.22);
             let clear = alpha(theme.accent, 0.0);
 
-            // The whole 1/9 column is the touch target. No background or hover
+            // The whole key cell is the touch target. No background or hover
             // style (hover sticks on touch screens): a press shows a brief glow.
             div()
                 .id(("pad", d as usize))
-                .w(px(key_w))
-                .h_full()
+                .w(m.key_w)
+                .h(m.key_h)
                 .flex_none()
                 .when(!done, |el| {
                     el.cursor_pointer().on_mouse_down(
@@ -381,6 +366,20 @@ impl SudokuApp {
                             },
                         ),
                 )
-        }))
+        };
+
+        // One row of 9 keys (portrait) or a 3×3 grid like a phone keypad (landscape).
+        div()
+            .h(m.pad_h)
+            .flex_none()
+            .relative()
+            .flex()
+            .flex_col()
+            .children(
+                (0..9 / cols)
+                    .map(|row| div().flex().children((1..=cols).map(|c| key(row * cols + c, cx)).collect::<Vec<_>>()))
+                    .collect::<Vec<_>>(),
+            )
+            .child(touch::zone(Zone::Pad { cols: m.pad_cols }))
     }
 }

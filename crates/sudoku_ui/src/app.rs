@@ -6,13 +6,12 @@ use gpui::{
     Context, FocusHandle, KeyDownEvent, MouseButton, Pixels, Subscription, Task, Window, div,
     prelude::*, px,
 };
-use sudoku_core::{
-    Difficulty, Game, GameStatus, Hint, HintKind, MoveOutcome, Notes, find_hint, generate, grid::PEERS,
-};
+use sudoku_core::{Difficulty, Game, GameStatus, MoveOutcome, Step, Tactic, generate, next_step};
 
 use crate::assets::FONT_FAMILY;
 use crate::i18n::{Lang, Strings};
-use crate::platform;
+use crate::platform::{self, Haptic};
+use crate::touch::{self, Target};
 use crate::store::SaveData;
 use crate::theme::{THEMES, Theme};
 
@@ -77,16 +76,16 @@ pub enum Tab {
     Settings,
 }
 
-/// A guided hint being walked through: look → why → answer.
-pub struct HintSession {
-    pub hint: Hint,
-    pub step: usize,
+/// A tactic being walked through: the idea → where it is → what it gives.
+pub struct TacticSession {
+    pub step: Step,
+    pub stage: usize,
     pub generation: u64,
-    /// Digits visible from the hint cell (for "single candidate" explanations).
-    pub seen: Notes,
+    /// Every cell the explanation talks about (the rest is dimmed).
+    pub area: Vec<usize>,
 }
 
-pub const HINT_STEPS: usize = 3;
+pub const TACTIC_STAGES: usize = 3;
 
 pub struct SudokuApp {
     focus: FocusHandle,
@@ -109,7 +108,7 @@ pub struct SudokuApp {
     pub selected: Option<usize>,
     pub notes_mode: bool,
     pub paused: bool,
-    pub hint: Option<HintSession>,
+    pub tactic: Option<TacticSession>,
     pub new_record: bool,
 
     // effects
@@ -130,7 +129,6 @@ pub struct SudokuApp {
     pub combo_generation: u64,
     pub pad_generation: [u64; 10],
     pub action_generation: [u64; 4],
-    pub no_hint_generation: u64,
     pub end_generation: u64,
     pub pause_generation: u64,
 
@@ -159,6 +157,8 @@ impl SudokuApp {
             }
         });
 
+        touch::install(cx);
+
         let mut save = SaveData::load();
         save.settings.theme = save.settings.theme.min(THEMES.len() - 1);
         let current = save.current.take().filter(|g| g.status == GameStatus::Playing);
@@ -181,7 +181,7 @@ impl SudokuApp {
             selected: None,
             notes_mode: false,
             paused: false,
-            hint: None,
+            tactic: None,
             new_record: false,
             generation: 10,
             board_generation: 1,
@@ -199,7 +199,6 @@ impl SudokuApp {
             combo_generation: 0,
             pad_generation: [0; 10],
             action_generation: [0; 4],
-            no_hint_generation: 0,
             end_generation: 0,
             pause_generation: 0,
             ticks_since_save: 0,
@@ -236,7 +235,7 @@ impl SudokuApp {
     }
 
     fn input_blocked(&self) -> bool {
-        self.screen != Screen::Game || self.paused || self.hint.is_some() || !self.playing()
+        self.screen != Screen::Game || self.paused || self.tactic.is_some() || !self.playing()
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -271,7 +270,7 @@ impl SudokuApp {
 
     pub fn go_home(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.screen = Screen::Home;
-        self.hint = None;
+        self.tactic = None;
         self.sheet_open = false;
         if self.game.status == GameStatus::Won {
             self.records_filter = self.game.difficulty();
@@ -351,6 +350,21 @@ impl SudokuApp {
         cx.notify();
     }
 
+    pub fn toggle_haptics(&mut self, cx: &mut Context<Self>) {
+        self.save.settings.haptics ^= true;
+        if self.save.settings.haptics {
+            platform::haptic(Haptic::Light);
+        }
+        self.persist();
+        cx.notify();
+    }
+
+    pub fn toggle_keep_awake(&mut self, cx: &mut Context<Self>) {
+        self.save.settings.keep_awake ^= true;
+        self.persist();
+        cx.notify();
+    }
+
     pub fn reset_stats(&mut self, cx: &mut Context<Self>) {
         if self.reset_armed {
             self.save.stats = Default::default();
@@ -378,7 +392,7 @@ impl SudokuApp {
         self.selected = None;
         self.notes_mode = false;
         self.paused = false;
-        self.hint = None;
+        self.tactic = None;
         self.new_record = false;
         self.floating = None;
         self.streak_burst = None;
@@ -428,6 +442,25 @@ impl SudokuApp {
         };
         let (r, c) = ((i as i32 / 9 + dr).rem_euclid(9), (i as i32 % 9 + dc).rem_euclid(9));
         self.select((r * 9 + c) as usize, cx);
+    }
+
+    /// A finger landed on a game control (see [`touch`]).
+    pub fn touch_press(&mut self, target: Target, cx: &mut Context<Self>) {
+        match target {
+            Target::Cell(i) => self.select(i, cx),
+            Target::Digit(d) if self.game.digit_count(d) < 9 => self.press_digit(d, cx),
+            Target::Digit(_) => {}
+            Target::Action(0) => self.undo(cx),
+            Target::Action(1) => self.erase(cx),
+            Target::Action(2) => self.toggle_notes(cx),
+            Target::Action(_) => self.tactic(cx),
+        }
+    }
+
+    fn haptic(&self, kind: Haptic) {
+        if self.save.settings.haptics {
+            platform::haptic(kind);
+        }
     }
 
     pub fn press_digit(&mut self, d: u8, cx: &mut Context<Self>) {
@@ -484,71 +517,71 @@ impl SudokuApp {
         cx.notify();
     }
 
-    // --------------------------------------------------------- guided hints
+    // ------------------------------------------------------------ tactics
 
-    pub fn hint(&mut self, cx: &mut Context<Self>) {
+    /// Finds the next logical step and starts explaining it.
+    pub fn tactic(&mut self, cx: &mut Context<Self>) {
         if self.input_blocked() {
             return;
         }
         self.action_generation[3] = self.next_gen();
-        if self.game.hints_left == 0 {
-            self.no_hint_generation = self.next_gen();
-            cx.notify();
-            return;
+        let Some(step) = next_step(&self.game, self.selected) else { return };
+        self.game.count_tactic();
+        if let Some(i) = step.focus() {
+            self.selected = Some(i);
+            self.selection_generation = self.next_gen();
         }
-        let Some(hint) = find_hint(&self.game, self.selected) else { return };
-        if !self.game.use_hint() {
-            return;
-        }
-        let board = self.game.known_board();
-        let mut seen = Notes::EMPTY;
-        for &p in &PEERS[hint.cell] {
-            let d = board.0[p as usize];
-            if d != 0 {
-                seen.insert(d);
-            }
-        }
-        self.selected = Some(hint.cell);
-        self.selection_generation = self.next_gen();
         let generation = self.next_gen();
-        self.hint = Some(HintSession { hint, step: 0, generation, seen });
+        let area = step.area();
+        self.tactic = Some(TacticSession { step, stage: 0, generation, area });
         self.persist();
         cx.notify();
     }
 
-    pub fn hint_step(&mut self, delta: i32, cx: &mut Context<Self>) {
+    pub fn tactic_stage(&mut self, delta: i32, cx: &mut Context<Self>) {
         let generation = self.next_gen();
-        if let Some(h) = self.hint.as_mut() {
-            let next = h.step as i32 + delta;
-            if next >= HINT_STEPS as i32 {
-                self.hint_apply(cx);
+        if let Some(session) = self.tactic.as_mut() {
+            let next = session.stage as i32 + delta;
+            if next >= TACTIC_STAGES as i32 {
+                self.tactic_apply(cx);
                 return;
             }
-            h.step = next.max(0) as usize;
-            h.generation = generation;
+            session.stage = next.max(0) as usize;
+            session.generation = generation;
         }
         cx.notify();
     }
 
-    pub fn hint_apply(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.hint.take() else { return };
-        let i = session.hint.cell;
-        match session.hint.kind {
-            HintKind::Mistake { .. } => self.erase_cell(i),
-            _ => {
-                let out = self.game.reveal(i);
-                self.apply(out);
-                let generation = self.next_gen();
-                self.content_fx[i] = Fx { kind: ContentFx::Hint, generation };
-                self.flash_fx[i] = Fx { kind: FlashFx::Hint, generation };
+    pub fn tactic_apply(&mut self, cx: &mut Context<Self>) {
+        let Some(TacticSession { step, .. }) = self.tactic.take() else { return };
+        if let Tactic::Mistake { cell, .. } = step.tactic {
+            self.erase_cell(cell);
+            self.selected = Some(cell);
+            cx.notify();
+            return;
+        }
+        if let Some((i, _)) = step.place {
+            let out = self.game.reveal(i);
+            self.apply(out);
+            let generation = self.next_gen();
+            self.content_fx[i] = Fx { kind: ContentFx::Hint, generation };
+            self.flash_fx[i] = Fx { kind: FlashFx::Hint, generation };
+            self.selected = Some(i);
+        }
+        if !step.notes.is_empty() && self.game.set_notes(&step.notes) {
+            let generation = self.next_gen();
+            for &(c, d) in &step.eliminate {
+                // The removed candidate fades out where it was.
+                self.ghosts[c] = Ghost { digit: d, value: false, generation };
+                self.flash_fx[c] = Fx { kind: FlashFx::Hint, generation };
             }
+            self.persist();
         }
-        self.selected = Some(i);
         cx.notify();
     }
 
-    pub fn hint_close(&mut self, cx: &mut Context<Self>) {
-        self.hint = None;
+    pub fn tactic_close(&mut self, cx: &mut Context<Self>) {
+        self.tactic = None;
         cx.notify();
     }
 
@@ -576,6 +609,13 @@ impl SudokuApp {
         match out {
             MoveOutcome::Ignored => return,
             MoveOutcome::Placed { idx, digit, correct, completed, digit_done, cleared_notes, points, status } => {
+                self.haptic(match status {
+                    GameStatus::Won => Haptic::Success,
+                    GameStatus::Lost => Haptic::Error,
+                    GameStatus::Playing if !correct => Haptic::Error,
+                    GameStatus::Playing if !completed.is_empty() => Haptic::Medium,
+                    GameStatus::Playing => Haptic::Light,
+                });
                 if correct {
                     self.content_fx[idx] = Fx { kind: ContentFx::Pop, generation };
                 } else {
@@ -631,6 +671,7 @@ impl SudokuApp {
                 }
             }
             MoveOutcome::NoteToggled { idx, digit, on } => {
+                self.haptic(Haptic::Light);
                 if on {
                     self.note_fx[idx] = NoteFx { digit, generation };
                 } else {
@@ -666,11 +707,11 @@ impl SudokuApp {
             return;
         }
 
-        if self.hint.is_some() {
+        if self.tactic.is_some() {
             match key {
-                "enter" | "right" | "space" => self.hint_step(1, cx),
-                "left" => self.hint_step(-1, cx),
-                "escape" => self.hint_close(cx),
+                "enter" | "right" | "space" => self.tactic_stage(1, cx),
+                "left" => self.tactic_stage(-1, cx),
+                "escape" => self.tactic_close(cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -688,7 +729,7 @@ impl SudokuApp {
             "right" | "d" => self.move_selection(0, 1, cx),
             "backspace" | "delete" | "0" | "x" => self.erase(cx),
             "n" | "space" => self.toggle_notes(cx),
-            "h" => self.hint(cx),
+            "t" | "h" => self.tactic(cx),
             "p" => self.toggle_pause(cx),
             "f9" if cfg!(debug_assertions) => self.debug_fill(cx),
             // Debug builds only: play the correct digit in the next open cell.
@@ -708,8 +749,9 @@ impl SudokuApp {
     }
 }
 
-/// Layout metrics derived from the viewport so the game fits any window,
-/// from a phone (with notch / home indicator) to a tall desktop window.
+/// Layout metrics derived from the viewport so the game fits any window:
+/// phones (notch / Dynamic Island / home indicator, both orientations),
+/// tablets, and desktop windows of any shape.
 #[derive(Clone, Copy)]
 pub struct Metrics {
     pub board: Pixels,
@@ -717,41 +759,106 @@ pub struct Metrics {
     pub cell: Pixels,
     pub top_inset: Pixels,
     pub bottom_inset: Pixels,
+    pub left_inset: Pixels,
+    pub right_inset: Pixels,
+    /// Board beside the controls (wide, short screens) instead of above them.
+    pub landscape: bool,
+    /// Space between the board and the controls column in landscape.
+    pub col_gap: Pixels,
+    /// Width of the header / stats / controls column.
+    pub panel_w: Pixels,
+    /// Number pad: 9 keys in a row (portrait) or a 3×3 grid (landscape).
+    pub pad_cols: usize,
+    pub key_w: Pixels,
+    pub key_h: Pixels,
     pub pad_font: f32,
     pub pad_h: Pixels,
     pub actions_h: Pixels,
     pub viewport: gpui::Size<Pixels>,
 }
 
+const HEADER_H: f32 = 48.0;
+const STATS_H: f32 = 64.0;
+
 impl Metrics {
     pub fn compute(window: &Window) -> Metrics {
         let viewport = window.viewport_size();
-        let (safe_top, safe_bottom) = platform::safe_area();
-        let top = if cfg!(target_os = "macos") { 30.0 } else { (safe_top + 4.0).max(10.0) };
-        let bottom = (safe_bottom + 4.0).max(12.0);
-        let width = f32::from(viewport.width) - 16.0;
-        let actions_h = 76.0;
+        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
+        let safe = platform::safe_area();
+        let top = if cfg!(target_os = "macos") { 30.0 } else { (safe.top + 4.0).max(10.0) };
+        let bottom = (safe.bottom + 4.0).max(12.0);
+        let (left, right) = (safe.left, safe.right);
+        let avail_w = vw - left - right - 16.0;
+        let avail_h = vh - top - bottom;
+
+        // Portrait: header, stats, board, actions and a 9-key row stacked up.
         // Number pad keys: at least ~44pt wide (full 1/9 column) and ~58pt tall,
         // the comfortable touch-target size on phones.
         let pad = |board: f32| {
             let key_w = board / 9.0;
             ((key_w * 0.92).clamp(30.0, 54.0), (key_w * 1.45).clamp(58.0, 80.0))
         };
-        let fixed = top + bottom + 48.0 + 64.0 + actions_h + 4.0 * 8.0;
-        let (_, pad_h_guess) = pad(width.min(640.0));
-        let board = width.min(f32::from(viewport.height) - fixed - pad_h_guess).clamp(260.0, 640.0);
+        let portrait_actions_h = 76.0;
+        let fixed = HEADER_H + STATS_H + portrait_actions_h + 4.0 * 8.0;
+        let (_, pad_h_guess) = pad(avail_w.min(640.0));
+        let portrait_fit = avail_w.min(avail_h - fixed - pad_h_guess);
+
+        // Landscape: the board takes the full height, the rest goes beside it.
+        let col_gap = (vw * 0.03).clamp(16.0, 40.0);
+        let min_panel = 250.0;
+        let landscape_fit = avail_h.min(avail_w - col_gap - min_panel).min(720.0);
+        let landscape = vw > vh && landscape_fit >= 200.0 && landscape_fit > portrait_fit * 1.12;
+
+        if landscape {
+            let board = landscape_fit;
+            let panel_w = (avail_w - col_gap - board).min(400.0);
+            let actions_h = 64.0;
+            let key_w = panel_w / 3.0;
+            let key_h = ((board - HEADER_H - STATS_H - actions_h - 3.0 * 8.0) / 3.0).clamp(40.0, 84.0);
+            let pad_h = key_h * 3.0;
+            let gap = ((board - HEADER_H - STATS_H - actions_h - pad_h) / 3.0).clamp(8.0, 40.0);
+            return Metrics {
+                board: px(board),
+                gap: px(gap),
+                cell: px((board - 14.0) / 9.0),
+                top_inset: px(top),
+                bottom_inset: px(bottom),
+                left_inset: px(left),
+                right_inset: px(right),
+                landscape: true,
+                col_gap: px(col_gap),
+                panel_w: px(panel_w),
+                pad_cols: 3,
+                key_w: px(key_w),
+                key_h: px(key_h),
+                pad_font: (key_h * 0.6).min(key_w * 0.45).clamp(22.0, 46.0),
+                pad_h: px(pad_h),
+                actions_h: px(actions_h),
+                viewport,
+            };
+        }
+
+        let board = portrait_fit.clamp(240.0, 640.0);
         let (pad_font, pad_h) = pad(board);
-        let used = top + bottom + 48.0 + 64.0 + actions_h + pad_h + board;
-        let gap = ((f32::from(viewport.height) - used) / 5.0).clamp(8.0, 34.0);
+        let used = HEADER_H + STATS_H + portrait_actions_h + pad_h + board;
+        let gap = ((avail_h - used) / 5.0).clamp(8.0, 34.0);
         Metrics {
             board: px(board),
             gap: px(gap),
             cell: px((board - 14.0) / 9.0),
             top_inset: px(top),
             bottom_inset: px(bottom),
+            left_inset: px(left),
+            right_inset: px(right),
+            landscape: false,
+            col_gap: px(col_gap),
+            panel_w: px(board),
+            pad_cols: 9,
+            key_w: px(board / 9.0),
+            key_h: px(pad_h),
             pad_font,
             pad_h: px(pad_h),
-            actions_h: px(actions_h),
+            actions_h: px(portrait_actions_h),
             viewport,
         }
     }
@@ -764,6 +871,9 @@ impl Render for SudokuApp {
         if self.screen == Screen::Game {
             self.track_highlights();
         }
+        let in_play = self.screen == Screen::Game && self.playing();
+        touch::begin_frame(in_play);
+        platform::keep_awake(in_play && !self.paused && self.save.settings.keep_awake);
 
         let root = div()
             .id("root")
@@ -780,10 +890,41 @@ impl Render for SudokuApp {
 
         match self.screen {
             Screen::Home => root.child(self.render_home(&m, cx)),
+            Screen::Game if m.landscape => root
+                .flex()
+                .items_center()
+                .justify_center()
+                .pt(m.top_inset)
+                .pb(m.bottom_inset)
+                .pl(m.left_inset)
+                .pr(m.right_inset)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(m.col_gap)
+                        .child(self.render_board(&m, cx))
+                        .child(
+                            div()
+                                .w(m.panel_w)
+                                .h(m.board)
+                                .flex_none()
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .gap(m.gap)
+                                .child(self.render_header(&m, cx))
+                                .child(self.render_stats(&m, cx))
+                                .child(self.render_controls(&m, cx)),
+                        ),
+                )
+                .children(self.render_overlays(&m, cx)),
             Screen::Game => root
                 .flex()
                 .flex_col()
                 .items_center()
+                .pl(m.left_inset)
+                .pr(m.right_inset)
                 .child(
                     div()
                         .w(m.board)

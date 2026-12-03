@@ -35,23 +35,33 @@ impl SudokuApp {
         generation: u64,
         delay_ms: u64,
         card: gpui::Div,
+        m: &Metrics,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *self.theme();
         let overlay = theme.overlay;
+        // A column that scrolls when the card is taller than the screen (phones in
+        // landscape); `my_auto` centers it otherwise, without clipping its top.
         div()
             .id(key)
             .absolute()
             .top_0()
             .left_0()
             .size_full()
+            .pt(m.top_inset)
+            .pb(m.bottom_inset)
+            .pl(m.left_inset)
+            .pr(m.right_inset)
             .flex()
+            .flex_col()
             .items_center()
-            .justify_center()
+            .overflow_y_scroll()
             .occlude()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
                 card.relative()
+                    .flex_none()
+                    .my_auto()
                     .w(px(340.))
                     .max_w_full()
                     .mx_4()
@@ -78,7 +88,7 @@ impl SudokuApp {
             .into_any_element()
     }
 
-    fn render_win(&self, _m: &Metrics, cx: &mut Context<Self>) -> AnyElement {
+    fn render_win(&self, m: &Metrics, cx: &mut Context<Self>) -> AnyElement {
         let theme = *self.theme();
         let game = &self.game;
         let generation = self.end_generation;
@@ -159,10 +169,10 @@ impl SudokuApp {
                 this.go_home(Tab::Records, cx)
             })));
 
-        self.modal("win", generation, 1100, card, cx)
+        self.modal("win", generation, 1100, card, m, cx)
     }
 
-    fn render_lost(&self, _m: &Metrics, cx: &mut Context<Self>) -> AnyElement {
+    fn render_lost(&self, m: &Metrics, cx: &mut Context<Self>) -> AnyElement {
         let theme = *self.theme();
         let generation = self.end_generation;
         let diff = self.game.difficulty();
@@ -196,7 +206,7 @@ impl SudokuApp {
                 cx.stop_propagation();
                 this.new_game(diff, cx)
             })));
-        self.modal("lost", generation, 350, card, cx)
+        self.modal("lost", generation, 350, card, m, cx)
     }
 
     /// Fast, punchy streak celebration in the middle of the screen.

@@ -6,8 +6,8 @@
 //! * [`solver`]     – fast bitmask backtracking solver / solution counter.
 //! * [`grader`]     – human-style logical solver used to rate puzzle difficulty.
 //! * [`generator`]  – unique-solution puzzle generator per [`Difficulty`].
-//! * [`game`]       – a playable game: placements, notes, undo, mistakes, hints, score.
-//! * [`hint`]       – explainable hints (what to look at, why, and the answer).
+//! * [`game`]       – a playable game: placements, notes, undo, mistakes, score.
+//! * [`tactics`]    – the tactics engine: the next human-style step, explained.
 //! * [`rng`]        – tiny deterministic PRNG (no `getrandom`, works on wasm out of the box).
 
 pub mod difficulty;
@@ -15,15 +15,15 @@ pub mod game;
 pub mod generator;
 pub mod grader;
 pub mod grid;
-pub mod hint;
 pub mod rng;
 #[cfg(feature = "serde")]
 mod save;
 pub mod solver;
+pub mod tactics;
 
 pub use difficulty::Difficulty;
 pub use game::{Cell, Game, GameStatus, MoveOutcome, Unit};
 pub use generator::{Puzzle, generate};
 pub use grid::{Digit, Grid, Idx, Notes};
-pub use hint::{Hint, HintKind, find_hint};
 pub use rng::Rng;
+pub use tactics::{Dead, Mark, Role, Step, Tactic, next_step};

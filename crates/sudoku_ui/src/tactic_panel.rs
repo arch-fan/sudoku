@@ -1,44 +1,44 @@
-//! The guided hint card shown in place of the number pad:
-//! step 1 "look here", step 2 "why", step 3 "answer" + apply button.
+//! The tactic card shown in place of the number pad. It teaches one step in
+//! three stages: the idea behind the technique → where it is on this board →
+//! what it gives (with a button that applies it).
 
 use gpui::{AnimationExt as _, Context, FontWeight, MouseButton, div, prelude::*, px};
-use sudoku_core::HintKind;
 
 use crate::anim::{self, ms};
-use crate::app::{HINT_STEPS, Metrics, SudokuApp};
+use crate::app::{Metrics, SudokuApp, TACTIC_STAGES};
 use crate::assets::{Icon, icon};
 use crate::theme::alpha;
 
 impl SudokuApp {
-    pub fn render_hint_panel(&self, _m: &Metrics, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_tactic_panel(&self, _m: &Metrics, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *self.theme();
         let lang = self.lang();
         let t = self.t();
-        let session = self.hint.as_ref().expect("hint panel without a hint");
-        let h = &session.hint;
-        let step = session.step;
-        let last = step + 1 == HINT_STEPS;
-        let body = lang.hint_step(h, step, session.seen);
-        let primary_label: String = if last {
-            match h.kind {
-                HintKind::Mistake { .. } => t.erase_it.into(),
-                _ => lang.place_digit(h.digit),
-            }
-        } else {
-            t.next.into()
-        };
+        let session = self.tactic.as_ref().expect("tactic panel without a tactic");
+        let s = &session.step;
+        let stage = session.stage;
+        let last = stage + 1 == TACTIC_STAGES;
+        let body = lang.tactic_text(s, stage);
+        let primary_label: String = if last { lang.tactic_apply(s) } else { t.next.into() };
         let warm = gpui::rgb(0xf5c242);
+        let level = s.tactic.level();
+        let level_color = match level {
+            0 => theme.success,
+            1 => theme.accent,
+            2 => warm,
+            _ => theme.wrong,
+        };
 
-        let dots = div().flex().gap_1p5().children((0..HINT_STEPS).map(|k| {
+        let dots = div().flex().gap_1p5().children((0..TACTIC_STAGES).map(|k| {
             div()
                 .h(px(6.))
-                .w(px(if k == step { 18. } else { 6. }))
+                .w(px(if k == stage { 18. } else { 6. }))
                 .rounded_full()
-                .bg(if k <= step { theme.accent } else { theme.surface_hover })
+                .bg(if k <= stage { theme.accent } else { theme.surface_hover })
         }));
 
         div()
-            .id("hint-panel")
+            .id("tactic-panel")
             .size_full()
             .px_4()
             .py_3()
@@ -51,7 +51,7 @@ impl SudokuApp {
             .flex_col()
             .gap_1p5()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            // header
+            // header: icon, technique name, difficulty level, close
             .child(
                 div()
                     .flex()
@@ -71,15 +71,35 @@ impl SudokuApp {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .flex()
-                            .items_baseline()
+                            .items_center()
                             .gap_2()
-                            .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(lang.hint_title(h)))
-                            .child(div().text_xs().text_color(theme.text_muted).child(lang.step_of(step, HINT_STEPS))),
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(lang.tactic_title(s)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px_2()
+                                    .h(px(20.))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .bg(alpha(level_color, 0.16))
+                                    .text_color(level_color)
+                                    .child(lang.tactic_level(s)),
+                            ),
                     )
                     .child(
                         div()
-                            .id("hint-close")
+                            .id("tactic-close")
                             .size(px(28.))
                             .flex_none()
                             .rounded_full()
@@ -90,25 +110,30 @@ impl SudokuApp {
                             .hover(|s| s.bg(theme.surface_hover))
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.hint_close(cx)
+                                this.tactic_close(cx)
                             }))
                             .child(icon(Icon::X, px(16.), theme.text_muted)),
                     ),
             )
-            // explanation: slides in on every step
+            // explanation: slides in on every stage, scrolls if it's long
             .child(
                 div()
+                    .id("tactic-body")
                     .flex_1()
-                    .relative()
-                    .overflow_hidden()
-                    .text_size(px(14.))
-                    .line_height(px(19.))
-                    .text_color(theme.text)
-                    .child(body)
-                    .with_animation(
-                        anim::id("hint-body", step, session.generation),
-                        gpui::Animation::new(ms(320)).with_easing(anim::ease_out_cubic),
-                        |d, t| d.left(px((1.0 - t) * 18.)).opacity(t),
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .relative()
+                            .text_size(px(14.))
+                            .line_height(px(19.))
+                            .text_color(theme.text)
+                            .child(body)
+                            .with_animation(
+                                anim::id("tactic-body", stage, session.generation),
+                                gpui::Animation::new(ms(320)).with_easing(anim::ease_out_cubic),
+                                |d, t| d.left(px((1.0 - t) * 18.)).opacity(t),
+                            ),
                     ),
             )
             // footer
@@ -117,30 +142,34 @@ impl SudokuApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().child(dots))
-                    .when(step > 0, |row| {
+                    .child(div().flex_1().min_w(px(30.)).child(dots))
+                    .when(stage > 0, |row| {
                         row.child(
                             div()
-                                .id("hint-back")
-                                .px_4()
-                                .h(px(36.))
+                                .id("tactic-back")
+                                .size(px(36.))
+                                .flex_none()
                                 .rounded_xl()
                                 .flex()
                                 .items_center()
+                                .justify_center()
                                 .cursor_pointer()
                                 .bg(theme.bg)
                                 .hover(|s| s.bg(theme.surface_hover))
                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.hint_step(-1, cx)
+                                    this.tactic_stage(-1, cx)
                                 }))
-                                .child(t.back),
+                                .child(icon(Icon::Back, px(18.), theme.text_muted)),
                         )
                     })
                     .child(
                         div()
-                            .id("hint-next")
-                            .px_5()
+                            .id("tactic-next")
+                            .min_w_0()
+                            .flex_shrink(1.)
+                            .overflow_hidden()
+                            .px_4()
                             .h(px(36.))
                             .rounded_xl()
                             .flex()
@@ -154,14 +183,14 @@ impl SudokuApp {
                             .active(|s| s.opacity(0.7))
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.hint_step(1, cx)
+                                this.tactic_stage(1, cx)
                             }))
-                            .child(primary_label)
+                            .child(div().min_w_0().truncate().child(primary_label))
                             .child(icon(if last { Icon::Check } else { Icon::Arrow }, px(16.), theme.accent_text)),
                     ),
             )
             .with_animation(
-                anim::id("hint-card", 0, 0),
+                anim::id("tactic-card", 0, 0),
                 gpui::Animation::new(ms(380)).with_easing(anim::ease_out_back),
                 |d, t| d.relative().top(px((1.0 - t) * 40.)).opacity(t.clamp(0.0, 1.0)),
             )

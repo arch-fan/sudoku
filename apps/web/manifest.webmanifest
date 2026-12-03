@@ -1,12 +1,11 @@
 {
   "name": "Sudoku",
   "short_name": "Sudoku",
-  "description": "Sudoku with guided hints, records and smooth animations. Works offline.",
+  "description": "Sudoku with a tactics coach, records and smooth animations. Works offline.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#16161b",
   "theme_color": "#16161b",
   "categories": ["games", "puzzle"],

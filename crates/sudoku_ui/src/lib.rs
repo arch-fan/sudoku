@@ -9,13 +9,14 @@ mod app;
 mod assets;
 mod board;
 mod chrome;
-mod hint_panel;
+mod tactic_panel;
 mod home;
 mod i18n;
 mod overlays;
 mod platform;
 mod store;
 mod theme;
+mod touch;
 
 use gpui::{
     App, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px,

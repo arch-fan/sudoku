@@ -4,18 +4,36 @@ use gpui::{
     AnimationExt as _, AnyElement, Context, FontWeight, MouseButton, deferred, div,
     prelude::*, px,
 };
-use sudoku_core::{Game, GameStatus};
+use sudoku_core::{Digit, Game, GameStatus, Notes, Role, Tactic};
 
 use crate::anim::{self, delayed, ms};
 use crate::app::{ContentFx, FlashFx, Metrics, SudokuApp};
 use crate::assets::{Icon, icon};
 use crate::theme::{Theme, alpha, mix};
+use crate::touch::{self, Zone};
 
 /// Big digits fill ~2/3 of the cell (like the reference app), notes ~30%.
 const VALUE_SCALE: f32 = 0.66;
 const NOTE_SCALE: f32 = 0.30;
 /// Notes sit in a 3×3 grid inset from the cell edges so they don't touch the lines.
 const NOTE_INSET: f32 = 0.05;
+
+/// Outer radius of the board frame and its border width; the grid's outer corners
+/// use the inner radius so they sit flush inside the frame.
+const BOARD_RADIUS: f32 = 10.;
+const BOARD_PAD: f32 = 2.;
+const INNER_RADIUS: f32 = BOARD_RADIUS - BOARD_PAD;
+
+/// Rounds only the board-facing corner(s) of a 9×9 position `(r, c)`, so cells,
+/// their overlays and the 3×3 boxes all follow the frame's curve. Works for box
+/// coordinates too by passing `(br * 4, bc * 4)` (0 or 8 at the edges).
+fn round_outer<E: Styled>(d: E, r: usize, c: usize) -> E {
+    let k = px(INNER_RADIUS);
+    let d = if r == 0 && c == 0 { d.rounded_tl(k) } else { d };
+    let d = if r == 0 && c == 8 { d.rounded_tr(k) } else { d };
+    let d = if r == 8 && c == 0 { d.rounded_bl(k) } else { d };
+    if r == 8 && c == 8 { d.rounded_br(k) } else { d }
+}
 
 fn note_geometry(cs: f32) -> (f32, f32) {
     let inset = cs * NOTE_INSET;
@@ -67,13 +85,13 @@ impl SudokuApp {
 
     pub fn render_board(&self, m: &Metrics, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *self.theme();
-        let radius = px(10.);
+        let radius = px(BOARD_RADIUS);
 
         let board = div()
             .id(anim::id("board", 0, self.board_generation))
             .size(m.board)
             .flex_none()
-            .p(px(2.))
+            .p(px(BOARD_PAD))
             .rounded(radius)
             .bg(theme.line_thick)
             .shadow_lg()
@@ -82,7 +100,7 @@ impl SudokuApp {
             .gap(px(2.))
             .children((0..3).map(|br| {
                 div().flex().gap(px(2.)).children((0..3).map(move |bc| (br, bc)).map(|(br, bc)| {
-                    div().flex().flex_col().gap(px(1.)).bg(theme.line_thin).children((0..3).map(|r| {
+                    round_outer(div(), br * 4, bc * 4).flex().flex_col().gap(px(1.)).bg(theme.line_thin).children((0..3).map(|r| {
                         div().flex().gap(px(1.)).children((0..3).map(|c| {
                             let i = (br * 3 + r) * 9 + bc * 3 + c;
                             self.render_cell(i, m, &theme, cx)
@@ -97,12 +115,13 @@ impl SudokuApp {
             .flex_none()
             .child(board)
             .when(paused, |this| this.child(self.render_pause_cover(m, cx)))
+            .when(!paused, |this| this.child(touch::zone(Zone::Board)))
     }
 
     fn highlight(&self, i: usize) -> Highlight {
         let game = &self.game;
-        if game.status == GameStatus::Won || self.hint.is_some() {
-            return if game.is_wrong(i) && self.hint.is_none() { Highlight::Wrong } else { Highlight::None };
+        if game.status == GameStatus::Won || self.tactic.is_some() {
+            return if game.is_wrong(i) && self.tactic.is_none() { Highlight::Wrong } else { Highlight::None };
         }
         let Some(sel) = self.selected else {
             return if game.is_wrong(i) { Highlight::Wrong } else { Highlight::None };
@@ -139,8 +158,10 @@ impl SudokuApp {
             _ => theme.cell,
         };
 
-        let corner = px(8.);
-        let mut el = div()
+        // Full-cell overlays aren't clipped to the cell's rounded corner, so they
+        // get the same corner rounding themselves.
+        let overlay = || round_outer(div().absolute().top_0().left_0().size(cell_px), r, c);
+        let mut el = round_outer(div(), r, c)
             .id(("cell", i))
             .size(cell_px)
             .flex_none()
@@ -151,10 +172,6 @@ impl SudokuApp {
             .justify_center()
             .bg(base_bg)
             .cursor_pointer()
-            .when(r == 0 && c == 0, |d| d.rounded_tl(corner))
-            .when(r == 0 && c == 8, |d| d.rounded_tr(corner))
-            .when(r == 8 && c == 0, |d| d.rounded_bl(corner))
-            .when(r == 8 && c == 8, |d| d.rounded_br(corner))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.select(i, cx)));
 
         // Related / same-digit highlight: cells that were already highlighted keep
@@ -165,36 +182,50 @@ impl SudokuApp {
             let color = highlight_color(&theme, hl);
             if track.kind == hl && track.from != hl {
                 let from = highlight_color(&theme, track.from);
-                el = el.child(div().absolute().top_0().left_0().size(cell_px).bg(color).with_animation(
+                el = el.child(overlay().bg(color).with_animation(
                     anim::id("rel", i, track.since),
                     gpui::Animation::new(ms(160)).with_easing(anim::ease_out_cubic),
                     move |d, t| d.bg(mix(from, color, t)),
                 ));
             } else {
-                el = el.child(div().absolute().top_0().left_0().size(cell_px).bg(color));
+                el = el.child(overlay().bg(color));
             }
         }
 
-        // Guided hint spotlight.
+        // Tactic spotlight: the area the explanation talks about stays lit, the
+        // pattern and its reasons glow, everything else dims.
         let mut dim = false;
-        if let Some(session) = self.hint.as_ref() {
-            let h = &session.hint;
-            let in_area = h.area.contains(&i);
-            let is_target = h.cell == i;
-            let is_blocker = session.step >= 1 && h.blockers.contains(&i);
-            dim = !in_area && !is_blocker && !is_target;
-            if in_area && !is_target {
-                el = el.child(div().absolute().top_0().left_0().size(cell_px).bg(alpha(theme.accent, 0.16)));
+        if let Some(session) = self.tactic.as_ref() {
+            let st = &session.step;
+            let stage = session.stage;
+            let in_units = st.units.iter().any(|u| u.cells().contains(&(i as u8)));
+            let is_target = st.place.is_some_and(|(c, _)| c == i);
+            let is_pattern = stage >= 1 && st.cells.contains(&i);
+            let is_blocker = stage >= 1 && st.blockers.contains(&i);
+            let is_alert = st.alert.contains(&i) && (stage >= 1 || matches!(st.tactic, Tactic::Mistake { .. }));
+            dim = !session.area.contains(&i);
+            if in_units && !is_target {
+                el = el.child(overlay().bg(alpha(theme.accent, 0.16)));
+            }
+            if is_pattern && !is_target {
+                el = el.child(overlay().bg(alpha(theme.accent, 0.0)).with_animation(
+                    anim::id("pattern", i, session.generation),
+                    gpui::Animation::new(ms(420)).with_easing(anim::ease_out_cubic),
+                    move |d, t| d.bg(alpha(theme.accent, 0.20 * t)),
+                ));
             }
             if is_blocker {
                 let warm = gpui::rgb(0xf5c242);
                 el = el.child(
-                    div().absolute().top_0().left_0().size(cell_px).bg(alpha(warm, 0.0)).with_animation(
+                    overlay().bg(alpha(warm, 0.0)).with_animation(
                         anim::id("blocker", i, session.generation),
                         gpui::Animation::new(ms(420)).with_easing(anim::ease_out_cubic),
                         move |d, t| d.bg(alpha(warm, 0.38 * t)),
                     ),
                 );
+            }
+            if is_alert {
+                el = el.child(overlay().bg(alpha(theme.wrong, 0.28)));
             }
             if is_target {
                 let accent = theme.accent;
@@ -209,7 +240,7 @@ impl SudokuApp {
                         .border_color(accent)
                         .bg(alpha(accent, 0.22))
                         .with_animation(
-                            anim::id("hint-target", i, 0),
+                            anim::id("tactic-target", i, 0),
                             gpui::Animation::new(ms(1400)).repeat().with_easing(anim::ease_in_out_sine),
                             move |d, t| d.bg(alpha(accent, 0.12 + 0.22 * anim::bump(t))),
                         ),
@@ -246,13 +277,17 @@ impl SudokuApp {
             );
         }
 
-        // Content: value, notes, or the hint's answer preview.
-        let preview = self
-            .hint
-            .as_ref()
-            .filter(|s| s.hint.cell == i && s.step + 1 >= crate::app::HINT_STEPS)
-            .filter(|s| !matches!(s.hint.kind, sudoku_core::HintKind::Mistake { .. }))
-            .map(|s| (s.hint.digit, s.generation));
+        // Content: value, notes, the tactic's candidates, or its answer preview.
+        let session = self.tactic.as_ref();
+        let preview = session
+            .filter(|s| s.stage + 1 >= crate::app::TACTIC_STAGES)
+            .and_then(|s| s.step.place.filter(|&(c, _)| c == i).map(|(_, d)| (d, s.generation)));
+        // While a candidate technique is explained, the board shows the engine's
+        // candidates in the area (with the pattern coloured) instead of the notes.
+        let candidates = session
+            .filter(|s| s.step.show_candidates && cell.value == 0 && s.area.contains(&i))
+            .map(|s| s.step.candidates[i])
+            .filter(|n| !n.is_empty());
         if let Some((digit, generation)) = preview {
             let fs = cs * VALUE_SCALE;
             let accent = theme.accent;
@@ -270,8 +305,10 @@ impl SudokuApp {
             );
         } else if cell.value != 0 {
             el = el.child(self.render_value(i, cs, &theme, hl));
+        } else if let Some(cands) = candidates {
+            el = el.child(self.render_notes(i, cs, &theme, cands));
         } else if !cell.notes.is_empty() {
-            el = el.child(self.render_notes(i, cs, &theme));
+            el = el.child(self.render_notes(i, cs, &theme, cell.notes));
         }
 
         // Fading ghost of something that just disappeared.
@@ -403,14 +440,33 @@ impl SudokuApp {
         }
     }
 
-    fn render_notes(&self, i: usize, cs: f32, theme: &Theme) -> impl IntoElement {
-        let notes = self.game.cell(i).notes;
+    /// The 3×3 pencil marks of cell `i`. While a tactic is explained, its marked
+    /// candidates are coloured: pattern (accent / green) and removals (red).
+    fn render_notes(&self, i: usize, cs: f32, theme: &Theme, notes: Notes) -> impl IntoElement {
         let (inset, note_size) = note_geometry(cs);
         let fs = cs * NOTE_SCALE;
-        let sel_digit = self.selected.map(|s| self.game.cell(s).value).unwrap_or(0);
+        let sel_digit = match self.tactic {
+            Some(_) => 0,
+            None => self.selected.map(|s| self.game.cell(s).value).unwrap_or(0),
+        };
         let nfx = self.note_fx[i];
         let note_color = theme.note;
         let accent = theme.accent;
+        let (alt, wrong) = (theme.success, theme.wrong);
+        // Marks appear from the second stage; removals only on the last one.
+        let (roles, generation): ([Option<Role>; 10], u64) = match self.tactic.as_ref() {
+            Some(session) if session.stage >= 1 => {
+                let mut roles = [None; 10];
+                for d in 1..=9 as Digit {
+                    roles[d as usize] = session
+                        .step
+                        .mark(i, d)
+                        .filter(|&r| r != Role::Elim || session.stage + 1 >= crate::app::TACTIC_STAGES);
+                }
+                (roles, session.generation)
+            }
+            _ => ([None; 10], 0),
+        };
 
         // Each note is placed absolutely in its 3×3 slot (no flex wrapping, which
         // can drop to 2 per row when fractional sizes round up).
@@ -427,11 +483,36 @@ impl SudokuApp {
                     .items_center()
                     .justify_center();
                 let highlighted = d == sel_digit;
+                let role = roles[d as usize];
+                let color = match role {
+                    Some(Role::Key) => accent,
+                    Some(Role::Alt) => alt,
+                    Some(Role::Elim) => wrong,
+                    None if highlighted => accent,
+                    None => note_color,
+                };
+                let slot = match role {
+                    Some(_) => slot.child(
+                        div()
+                            .absolute()
+                            .top(px(note_size * 0.08))
+                            .left(px(note_size * 0.08))
+                            .size(px(note_size * 0.84))
+                            .rounded_full()
+                            .bg(alpha(color, 0.0))
+                            .with_animation(
+                                anim::id("mark", i * 10 + d as usize, generation),
+                                gpui::Animation::new(ms(360)).with_easing(anim::ease_out_back),
+                                move |el, t| el.bg(alpha(color, 0.24 * t.clamp(0.0, 1.0))),
+                            ),
+                    ),
+                    None => slot,
+                };
                 let label = div()
                     .text_size(px(fs))
                     .line_height(px(fs * 1.15))
-                    .text_color(if highlighted { accent } else { note_color })
-                    .when(highlighted, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(color)
+                    .when(highlighted || role.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(d.to_string());
                 let label = if nfx.digit == d {
                     label

@@ -91,10 +91,10 @@ launch (**Continue** on the home screen). The app pauses itself when it goes to 
 ```
 crates/
   sudoku_core/   pure engine, no GPUI (optional `serde` feature for save files)
-                 grid · solver · grader · generator · hint (explainable hints) · game
+                 grid · solver · grader · generator · tactics (explainable step engine) · game
   sudoku_ui/     every screen and animation, written once with GPUI
                  app (state, navigation, input) · home (play/records/settings tabs)
-                 board · chrome (header/stats/actions/numpad) · hint_panel
+                 board · chrome (header/stats/actions/numpad) · tactic_panel
                  overlays (win/lose/streak burst/confetti) · store (save data) · platform
                  i18n (es/en) · theme · anim · assets (embedded icons + font)
 apps/
@@ -113,9 +113,15 @@ GPUI at all (CLI, server, tests, another UI toolkit).
   and are rated by the human techniques needed to solve them (singles → locked candidates →
   pairs/triples → advanced), not just by the number of givens.
 * Undo, erase, notes, 3 mistakes allowed (with a second chance; can be turned off), timer, pause.
-* **Guided hints**: instead of just filling a cell, a hint walks you through it in 3 steps:
-  where to look (row/column/box spotlight), why (the digits that rule out the alternatives are
-  highlighted), and the answer with a button to place it. Mistakes are pointed out first.
+* **Tactics button** (unlimited): a tactics engine finds the next step a human would take and
+  teaches it in 3 stages — the idea behind the technique, where it is on this board (pattern and
+  candidates coloured, the rest dimmed), and what it gives, with a button to apply it (placing a
+  digit, or removing candidates by writing them into your notes). Techniques are tried in order,
+  easiest first: full house, hidden/naked single, pointing, claiming, naked/hidden pairs and
+  triples, X-Wing, Y-Wing, Skyscraper, 2-String Kite, naked/hidden quads, XYZ-Wing, Swordfish,
+  unique rectangle, simple coloring, XY-Chain, Jellyfish and, as a last resort, contradiction
+  ("descarte": assume a candidate, follow the forced singles until something breaks). Wrong
+  digits and notes that rule out the answer are pointed out first.
 * **Streak celebrations**: chaining correct moves (3, 5, 8, 12…) triggers a quick burst in the
   middle of the screen.
 * Home screen with Play (continue / new game + difficulty sheet), Records (per difficulty:
@@ -135,9 +141,9 @@ GPUI at all (CLI, server, tests, another UI toolkit).
 | `Backspace`, `Delete`, `0`, `X` | erase |
 | `N` or `Space` | toggle notes mode |
 | `Cmd/Ctrl+Z` | undo |
-| `H` | hint |
+| `T` or `H` | tactic |
 | `P` or `Esc` | pause (`Esc` also closes the difficulty sheet) |
-| `Enter` / `←` / `Esc` | guided hint: next / back / close |
+| `Enter` / `←` / `Esc` | tactic card: next / back / close |
 | `F8` | debug builds only: play one correct digit (try streaks) |
 | `F9` | debug builds only: fill every open cell but one |
 

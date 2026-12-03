@@ -17,6 +17,10 @@ pub struct Settings {
     pub mistake_limit: bool,
     pub show_timer: bool,
     pub highlight_same: bool,
+    /// Vibrate on moves (Android; iOS 18+ through the switch-control haptic).
+    pub haptics: bool,
+    /// Keep the screen on while a game is being played.
+    pub keep_awake: bool,
 }
 
 impl Default for Settings {
@@ -27,6 +31,8 @@ impl Default for Settings {
             mistake_limit: true,
             show_timer: true,
             highlight_same: true,
+            haptics: true,
+            keep_awake: true,
         }
     }
 }
@@ -37,6 +43,7 @@ pub struct Record {
     pub score: u32,
     pub time_secs: u64,
     pub mistakes: u8,
+    /// Tactic steps asked for (serialized under its old name).
     pub hints: u8,
     /// Unix timestamp (seconds, UTC).
     pub date: i64,
@@ -109,7 +116,7 @@ impl Stats {
             score: game.score,
             time_secs: t,
             mistakes: game.mistakes,
-            hints: game.hints_used,
+            hints: game.tactics_used,
             date: chrono::Utc::now().timestamp(),
         });
         s.records.sort_by(|a, b| b.score.cmp(&a.score).then(a.time_secs.cmp(&b.time_secs)));

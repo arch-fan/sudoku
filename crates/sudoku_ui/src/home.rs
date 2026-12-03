@@ -8,6 +8,7 @@ use sudoku_core::Difficulty;
 
 use crate::anim::{self, delayed, ms};
 use crate::app::{Metrics, SudokuApp, Tab};
+use crate::platform;
 use crate::assets::{Icon, icon};
 use crate::chrome::{format_score, format_time};
 use crate::i18n::Lang;
@@ -47,6 +48,9 @@ impl SudokuApp {
             .relative()
             .flex()
             .flex_col()
+            // Landscape phones: keep content clear of the notch / rounded corners.
+            .pl(m.left_inset)
+            .pr(m.right_inset)
             .child(
                 div()
                     .id("home-scroll")
@@ -59,6 +63,9 @@ impl SudokuApp {
                         div()
                             .w_full()
                             .max_w(px(MAX_W))
+                            // Grow with the content instead of shrinking to the
+                            // scroll area, so short screens (landscape) can scroll.
+                            .flex_none()
                             .min_h_full()
                             .px_5()
                             .pt(m.top_inset + px(8.))
@@ -380,6 +387,9 @@ impl SudokuApp {
                     .px_4()
                     .pt_3()
                     .pb(m.bottom_inset + px(16.))
+                    // Short screens (phones in landscape): scroll instead of clipping.
+                    .max_h(m.viewport.height - m.top_inset - px(8.))
+                    .overflow_y_scroll()
                     .rounded_t(px(28.))
                     .bg(theme.surface)
                     .shadow_2xl()
@@ -677,7 +687,13 @@ impl SudokuApp {
                     .flex_col()
                     .child(toggle("set-mistakes", t.mistake_limit, t.mistake_limit_sub, settings.mistake_limit, true, |a, cx| a.toggle_mistake_limit(cx)))
                     .child(toggle("set-timer", t.show_timer, t.show_timer_sub, settings.show_timer, false, |a, cx| a.toggle_show_timer(cx)))
-                    .child(toggle("set-same", t.highlight_same, t.highlight_same_sub, settings.highlight_same, false, |a, cx| a.toggle_highlight_same(cx))),
+                    .child(toggle("set-same", t.highlight_same, t.highlight_same_sub, settings.highlight_same, false, |a, cx| a.toggle_highlight_same(cx)))
+                    .when(platform::has_haptics(), |d| {
+                        d.child(toggle("set-haptics", t.haptics, t.haptics_sub, settings.haptics, false, |a, cx| a.toggle_haptics(cx)))
+                    })
+                    .when(platform::has_wake_lock(), |d| {
+                        d.child(toggle("set-awake", t.keep_awake, t.keep_awake_sub, settings.keep_awake, false, |a, cx| a.toggle_keep_awake(cx)))
+                    }),
             )
             .child(section_title(&theme, t.data))
             .child(

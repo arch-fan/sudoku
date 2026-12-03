@@ -85,8 +85,8 @@ pub struct Game {
     pub(crate) scored: [bool; 81],
     pub mistakes: u8,
     pub max_mistakes: u8,
-    pub hints_left: u8,
-    pub hints_used: u8,
+    /// How many tactic steps the player asked for.
+    pub tactics_used: u8,
     pub score: u32,
     pub streak: u32,
     pub elapsed_secs: u64,
@@ -101,8 +101,7 @@ impl Game {
             *cell = Cell { value: d, given: d != 0, notes: Notes::EMPTY };
         }
         Game {
-            hints_left: puzzle.difficulty.hints(),
-            hints_used: 0,
+            tactics_used: 0,
             puzzle,
             cells,
             history: Vec::new(),
@@ -283,17 +282,35 @@ impl Game {
         MoveOutcome::Undone { idx }
     }
 
-    /// Spends one hint. Returns `false` when none are left or the game is over.
-    pub fn use_hint(&mut self) -> bool {
-        if self.status != GameStatus::Playing || self.hints_left == 0 {
+    /// Counts one tactic step shown to the player.
+    pub fn count_tactic(&mut self) {
+        self.tactics_used = self.tactics_used.saturating_add(1);
+    }
+
+    /// Replaces the notes of several empty cells as one undoable action (used to
+    /// apply a tactic's eliminations). Returns `false` if nothing changed.
+    pub fn set_notes(&mut self, notes: &[(Idx, Notes)]) -> bool {
+        if self.status != GameStatus::Playing {
             return false;
         }
-        self.hints_left -= 1;
-        self.hints_used = self.hints_used.saturating_add(1);
+        let change: Change = notes
+            .iter()
+            .filter(|&&(i, n)| !self.is_locked(i) && self.cells[i].value == 0 && self.cells[i].notes != n)
+            .map(|&(i, _)| (i, self.cells[i]))
+            .collect();
+        if change.is_empty() {
+            return false;
+        }
+        for &(i, n) in notes {
+            if change.iter().any(|&(c, _)| c == i) {
+                self.cells[i].notes = n;
+            }
+        }
+        self.history.push(change);
         true
     }
 
-    /// Places the solution digit in `i` (used to apply a hint). Gives no points.
+    /// Places the solution digit in `i` (used to apply a tactic). Gives no points.
     pub fn reveal(&mut self, i: Idx) -> MoveOutcome {
         if self.status != GameStatus::Playing || self.is_locked(i) {
             return MoveOutcome::Ignored;
