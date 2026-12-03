@@ -278,7 +278,7 @@ fn find_step(game: &Game, preferred: Option<Idx>, max_level: u8) -> Option<Step>
         return None;
     }
     let board = game.known_board();
-    let derived = Finder::derived(&board, game);
+    let derived = Finder::derived(&board);
 
     // 1. The player's own mistakes come first: deductions are meaningless on a wrong board.
     let wrong = preferred.filter(|&i| game.is_wrong(i)).or_else(|| (0..81).find(|&i| game.is_wrong(i)));
@@ -429,7 +429,7 @@ enum Propagation {
 
 impl Finder {
     /// Candidates from the placed digits only.
-    fn derived(board: &Grid, _game: &Game) -> Finder {
+    fn derived(board: &Grid) -> Finder {
         let mut f = Finder { vals: board.0, cands: [0; 81] };
         for i in 0..81 {
             if board.0[i] == 0 {
@@ -441,7 +441,7 @@ impl Finder {
 
     /// Candidates narrowed by the player's notes (when those keep the answer).
     fn noted(board: &Grid, game: &Game) -> Finder {
-        let mut f = Finder::derived(board, game);
+        let mut f = Finder::derived(board);
         for i in 0..81 {
             let notes = game.cell(i).notes;
             if f.vals[i] == 0 && notes.contains(game.solution(i)) {
@@ -1293,7 +1293,7 @@ mod tests {
     fn preferred_cell_wins_when_it_has_a_single() {
         let g = Game::new(generate(Difficulty::Easy, 9));
         let board = g.known_board();
-        let f = Finder::derived(&board, &g);
+        let f = Finder::derived(&board);
         let target = (0..81).rev().find(|&i| board.0[i] == 0 && f.singles(Some(i), false).is_some()).unwrap();
         let s = next_step(&g, Some(target)).unwrap();
         assert_eq!(s.place.map(|p| p.0), Some(target));

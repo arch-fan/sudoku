@@ -48,6 +48,9 @@ pub fn check_text(app: Application) {
 pub fn run(app: Application) {
     app.with_assets(assets::Assets).run(|cx: &mut App| {
         assets::load_fonts(cx);
+        if platform::reduce_motion() {
+            cx.set_reduce_motion(true);
+        }
         let bounds = Bounds::centered(None, size(px(480.), px(900.)), cx);
         cx.open_window(
             WindowOptions {

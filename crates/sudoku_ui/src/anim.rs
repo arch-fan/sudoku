@@ -53,6 +53,13 @@ pub fn shake(t: f32) -> f32 {
     (t * std::f32::consts::PI * 7.0).sin() * (1.0 - t).powf(1.5)
 }
 
+/// An animated font size, snapped to half pixels. Every distinct size is
+/// rasterized into the glyph atlas and stays there, so a size that changes
+/// continuously would add new glyphs on every frame of every animation.
+pub fn font(size: f32) -> gpui::Pixels {
+    gpui::px((size * 2.0).round() / 2.0)
+}
+
 /// A wait followed by the actual animation, for staggered effects.
 pub fn delayed(delay_ms: u64, duration_ms: u64, easing: fn(f32) -> f32) -> Vec<Animation> {
     vec![Animation::new(ms(delay_ms)), Animation::new(ms(duration_ms)).with_easing(easing)]

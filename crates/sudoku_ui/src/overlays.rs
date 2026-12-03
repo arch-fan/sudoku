@@ -14,7 +14,7 @@ use crate::theme::{Theme, alpha, difficulty_color, mix};
 impl SudokuApp {
     pub fn render_overlays(&self, m: &Metrics, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut layers = Vec::new();
-        if let Some((streak, generation)) = self.streak_burst {
+        if let Some((streak, generation)) = self.streak_burst.filter(|&(_, generation)| self.live(generation)) {
             layers.push(self.render_streak_burst(streak, generation, m));
         }
         match self.game.status {
@@ -139,10 +139,10 @@ impl SudokuApp {
                         .px_3()
                         .py_1()
                         .rounded_full()
-                        .bg(alpha(gpui::rgb(0xf5c242), 0.2))
-                        .text_color(gpui::rgb(0xf5c242))
+                        .bg(alpha(theme.warm, 0.2))
+                        .text_color(theme.warm)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(icon(Icon::Star, px(14.), gpui::rgb(0xf5c242)))
+                        .child(icon(Icon::Star, px(14.), theme.warm))
                         .child(t.new_record)
                         .with_animations(anim::id("record", 0, generation), delayed(1500, 700, anim::ease_out_elastic), |d, ph, t| {
                             let t = if ph == 0 { 0.0 } else { t };
@@ -181,6 +181,20 @@ impl SudokuApp {
         let generation = self.end_generation;
         let diff = self.game.difficulty();
         let t = self.t();
+        // The second chance is offered once per game.
+        let can_retry = self.game.can_second_chance();
+        let retry = cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.second_chance(cx)
+        });
+        let new_game = cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.new_game(diff, cx)
+        });
+        let home = cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.go_home(Tab::Play, cx)
+        });
         let card = div()
             .items_center()
             .child(
@@ -200,16 +214,15 @@ impl SudokuApp {
                 div()
                     .text_color(theme.text_muted)
                     .text_center()
-                    .child(t.game_over_body),
-            )
-            .child(primary_button(&theme, "lost-retry", t.second_chance, cx.listener(|this, _, _, cx| {
-                cx.stop_propagation();
-                this.second_chance(cx)
-            })))
-            .child(secondary_button(&theme, "lost-new", t.new_game, cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.new_game(diff, cx)
-            })));
+                    .child(if can_retry { t.game_over_body } else { t.game_over_final_body }),
+            );
+        let card = if can_retry {
+            card.child(primary_button(&theme, "lost-retry", t.second_chance, retry))
+                .child(secondary_button(&theme, "lost-new", t.new_game, new_game))
+        } else {
+            card.child(primary_button(&theme, "lost-new", t.new_game, new_game))
+                .child(secondary_button(&theme, "lost-home", t.home, home))
+        };
         self.modal("lost", generation, 350, card, m, cx)
     }
 
@@ -301,7 +314,7 @@ impl SudokuApp {
                 let pop = anim::ease_out_back((t / 0.28).min(1.0));
                 let out = ((t - 0.7) / 0.3).clamp(0.0, 1.0);
                 let scale = 0.4 + 0.6 * pop;
-                d.top(px(cy0 - 52.0 * scale - out * 40.0)).opacity(pop.clamp(0.0, 1.0) * (1.0 - out)).text_size(px(18.0 * scale))
+                d.top(px(cy0 - 52.0 * scale - out * 40.0)).opacity(pop.clamp(0.0, 1.0) * (1.0 - out)).text_size(anim::font(18.0 * scale))
             });
 
         div()

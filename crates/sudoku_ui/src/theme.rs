@@ -27,6 +27,8 @@ pub struct Theme {
     pub accent_text: Rgba,
     pub flash: Rgba,
     pub success: Rgba,
+    /// Amber for records and mid-level tactics, readable as text on `surface`.
+    pub warm: Rgba,
     pub overlay: Rgba,
 }
 
@@ -54,6 +56,7 @@ pub const THEMES: [Theme; 3] = [
         accent_text: rgb_c(0xffffff),
         flash: rgb_c(0x3d6fd1),
         success: rgb_c(0x4cc38a),
+        warm: rgb_c(0xf5c242),
         overlay: rgba_c(0x0a0a0dcc),
     },
     Theme {
@@ -78,6 +81,7 @@ pub const THEMES: [Theme; 3] = [
         accent_text: rgb_c(0xffffff),
         flash: rgb_c(0x8fb4ff),
         success: rgb_c(0x16a34a),
+        warm: rgb_c(0xb45309),
         overlay: rgba_c(0xf3f5fae6),
     },
     Theme {
@@ -102,6 +106,7 @@ pub const THEMES: [Theme; 3] = [
         accent_text: rgb_c(0xffffff),
         flash: rgb_c(0x8a5cf0),
         success: rgb_c(0x5ad6a0),
+        warm: rgb_c(0xf5c242),
         overlay: rgba_c(0x08060fcc),
     },
 ];

@@ -114,7 +114,6 @@ pub struct SudokuApp {
     // effects
     pub generation: u64,
     pub board_generation: u64,
-    pub selection_generation: u64,
     pub content_fx: [Fx<ContentFx>; 81],
     pub flash_fx: [Fx<FlashFx>; 81],
     pub ghosts: [Ghost; 81],
@@ -133,6 +132,8 @@ pub struct SudokuApp {
     pub pause_generation: u64,
 
     ticks_since_save: u32,
+    /// Seconds of play since the last touch, click or key press.
+    idle_secs: u32,
     _timer: Task<()>,
     _activation: Subscription,
 }
@@ -185,7 +186,6 @@ impl SudokuApp {
             new_record: false,
             generation: 10,
             board_generation: 1,
-            selection_generation: 0,
             content_fx: [Fx::default(); 81],
             flash_fx: [Fx::default(); 81],
             ghosts: [Ghost::default(); 81],
@@ -202,6 +202,7 @@ impl SudokuApp {
             end_generation: 0,
             pause_generation: 0,
             ticks_since_save: 0,
+            idle_secs: 0,
             _timer: timer,
             _activation: activation,
         };
@@ -241,12 +242,37 @@ impl SudokuApp {
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.screen == Screen::Game && !self.paused && self.playing() {
             self.game.tick(1);
+            self.idle_secs = self.idle_secs.saturating_add(1);
             self.ticks_since_save += 1;
             if self.ticks_since_save >= 5 {
                 self.persist();
             }
-            cx.notify();
+            platform::keep_awake(self.wants_awake());
+            // The clock is the only thing a second changes on screen.
+            if self.save.settings.show_timer {
+                cx.notify();
+            }
         }
+    }
+
+    /// Whether to hold the screen on: while a game is being played, until the
+    /// player has left it alone for a while. Then the device's own auto-lock
+    /// takes over (and locking pauses the game), so a phone forgotten on the
+    /// table doesn't stay lit until the battery dies.
+    fn wants_awake(&self) -> bool {
+        self.screen == Screen::Game
+            && self.playing()
+            && !self.paused
+            && self.save.settings.keep_awake
+            && self.idle_secs < KEEP_AWAKE_IDLE_SECS
+    }
+
+    /// Whether a one-shot effect created at `generation` should still play.
+    /// Effects older than the board on screen already played: without this,
+    /// leaving the game and coming back would replay them all, since GPUI
+    /// restarts the animation of any element that is mounted again.
+    pub fn live(&self, generation: u64) -> bool {
+        generation > self.board_generation
     }
 
     /// Writes settings, stats and the unfinished game to local storage. A lost
@@ -369,6 +395,11 @@ impl SudokuApp {
     pub fn reset_stats(&mut self, cx: &mut Context<Self>) {
         if self.reset_armed {
             self.save.stats = Default::default();
+            // The game on the table still counts as played, or finishing it
+            // would be one win out of zero games.
+            if self.has_game {
+                self.save.stats.record_start(self.game.difficulty());
+            }
             self.reset_armed = false;
             self.records_generation = self.next_gen();
             self.persist();
@@ -429,10 +460,7 @@ impl SudokuApp {
         if self.input_blocked() {
             return;
         }
-        if self.selected != Some(i) {
-            self.selected = Some(i);
-            self.selection_generation = self.next_gen();
-        }
+        self.selected = Some(i);
         cx.notify();
     }
 
@@ -447,6 +475,7 @@ impl SudokuApp {
 
     /// A finger landed on a game control (see [`touch`]).
     pub fn touch_press(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.idle_secs = 0;
         match target {
             Target::Cell(i) => self.select(i, cx),
             Target::Digit(d) if self.game.digit_count(d) < 9 => self.press_digit(d, cx),
@@ -530,7 +559,6 @@ impl SudokuApp {
         self.game.count_tactic();
         if let Some(i) = step.focus() {
             self.selected = Some(i);
-            self.selection_generation = self.next_gen();
         }
         let generation = self.next_gen();
         let area = step.area();
@@ -600,7 +628,6 @@ impl SudokuApp {
             self.game.place(i, d);
         }
         self.selected = open.first().copied();
-        self.selection_generation = self.next_gen();
         cx.notify();
     }
 
@@ -684,24 +711,42 @@ impl SudokuApp {
             }
             MoveOutcome::Undone { idx } => {
                 self.content_fx[idx] = Fx { kind: ContentFx::Undo, generation };
-                if self.selected != Some(idx) {
-                    self.selected = Some(idx);
-                    self.selection_generation = generation;
-                }
+                self.selected = Some(idx);
             }
         }
         self.persist();
     }
 
     fn on_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.idle_secs = 0;
         let ks = &ev.keystroke;
         let secondary = ks.modifiers.secondary(cx);
         let key = ks.key.as_str();
+        // Shortcuts are bare keys; the only one with a modifier is undo. Anything
+        // else (Cmd+W, Ctrl+T...) belongs to the system or the browser.
+        let modified = secondary || ks.modifiers.control || ks.modifiers.alt || ks.modifiers.platform;
+        if modified && !(secondary && key == "z") {
+            return;
+        }
 
         if self.screen == Screen::Home {
             match key {
                 "escape" if self.sheet_open => self.close_sheet(cx),
                 "enter" | "space" if !self.sheet_open => self.open_sheet(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+
+        // Win / game-over dialog: Enter takes its main button, Esc leaves.
+        if !self.playing() {
+            let difficulty = self.game.difficulty();
+            let won = self.game.status == GameStatus::Won;
+            match key {
+                "enter" if self.game.can_second_chance() => self.second_chance(cx),
+                "enter" => self.new_game(difficulty, cx),
+                "escape" => self.go_home(if won { Tab::Records } else { Tab::Play }, cx),
                 _ => return,
             }
             cx.stop_propagation();
@@ -733,6 +778,11 @@ impl SudokuApp {
             "t" | "h" => self.tactic(cx),
             "p" => self.toggle_pause(cx),
             "f9" if cfg!(debug_assertions) => self.debug_fill(cx),
+            // Debug builds only: see the game as with the system's "reduce motion".
+            "f7" if cfg!(debug_assertions) => {
+                let reduce = !cx.reduce_motion();
+                cx.set_reduce_motion(reduce);
+            }
             // Debug builds only: play the correct digit in the next open cell.
             "f8" if cfg!(debug_assertions) => {
                 if let Some(i) = (0..81).find(|&i| !self.game.is_locked(i)) {
@@ -788,6 +838,9 @@ pub struct Metrics {
 /// Gap between a sheet docked at the bottom and the screen edges.
 pub const SHEET_INSET: f32 = 8.0;
 
+/// How long the screen is kept on without any input.
+const KEEP_AWAKE_IDLE_SECS: u32 = 300;
+
 const HEADER_H: f32 = 48.0;
 const STATS_H: f32 = 64.0;
 
@@ -816,7 +869,8 @@ impl Metrics {
 
         // Landscape: the board takes the full height, the rest goes beside it.
         let col_gap = (vw * 0.03).clamp(16.0, 40.0);
-        let min_panel = 250.0;
+        // Narrower than this and the four stats columns run into each other.
+        let min_panel = 300.0;
         let landscape_fit = avail_h.min(avail_w - col_gap - min_panel).min(720.0);
         let landscape = vw > vh && landscape_fit >= 200.0 && landscape_fit > portrait_fit * 1.12;
 
@@ -895,13 +949,15 @@ impl Render for SudokuApp {
         }
         let in_play = self.screen == Screen::Game && self.playing();
         touch::begin_frame(in_play);
-        platform::keep_awake(in_play && !self.paused && self.save.settings.keep_awake);
+        platform::keep_awake(self.wants_awake());
 
         let root = div()
             .id("root")
             .track_focus(&self.focus)
             .key_context("Sudoku")
             .on_key_down(cx.listener(Self::on_key))
+            // Any click or tap counts as activity, wherever it lands.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.idle_secs = 0))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.focus.focus(window, cx)))
             .size_full()
             .relative()

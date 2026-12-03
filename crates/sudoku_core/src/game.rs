@@ -87,6 +87,8 @@ pub struct Game {
     pub max_mistakes: u8,
     /// How many tactic steps the player asked for.
     pub tactics_used: u8,
+    /// The one second chance after losing has been taken.
+    pub second_chance_used: bool,
     pub score: u32,
     pub streak: u32,
     pub elapsed_secs: u64,
@@ -108,6 +110,7 @@ impl Game {
         }
         Game {
             tactics_used: 0,
+            second_chance_used: false,
             puzzle,
             cells,
             history: Vec::new(),
@@ -252,7 +255,7 @@ impl Game {
         if self.status != GameStatus::Playing || self.is_locked(i) {
             return MoveOutcome::Ignored;
         }
-        let mut change: Change = vec![(i, self.cells[i])];
+        let change: Change = vec![(i, self.cells[i])];
         let cell = &mut self.cells[i];
         if cell.value != 0 {
             // Writing a note over a wrong value clears that value first.
@@ -260,7 +263,6 @@ impl Game {
         }
         cell.notes.toggle(digit);
         let on = cell.notes.contains(digit);
-        change.truncate(1);
         self.history.push(change);
         MoveOutcome::NoteToggled { idx: i, digit, on }
     }
@@ -339,17 +341,18 @@ impl Game {
         board
     }
 
-    /// After losing: continue with one mistake left.
+    /// Whether a lost game can still be continued: once per game.
+    pub fn can_second_chance(&self) -> bool {
+        self.status == GameStatus::Lost && !self.second_chance_used
+    }
+
+    /// After losing: continue with one mistake left. Only the first time.
     pub fn second_chance(&mut self) {
-        if self.status == GameStatus::Lost {
+        if self.can_second_chance() {
+            self.second_chance_used = true;
             self.mistakes = self.max_mistakes.saturating_sub(1);
             self.status = GameStatus::Playing;
         }
-    }
-
-    /// Back to the initial givens (same puzzle).
-    pub fn restart(&mut self) {
-        *self = Game::new(self.puzzle.clone());
     }
 }
 
@@ -402,6 +405,13 @@ mod tests {
         assert_eq!(g.status, GameStatus::Lost);
         g.second_chance();
         assert_eq!(g.status, GameStatus::Playing);
+        assert_eq!(g.mistakes, 2);
+        // One mistake left, and no third chance after it.
+        g.place(i, wrong);
+        assert_eq!(g.status, GameStatus::Lost);
+        assert!(!g.can_second_chance());
+        g.second_chance();
+        assert_eq!(g.status, GameStatus::Lost);
     }
 
     #[test]

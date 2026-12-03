@@ -24,6 +24,8 @@ pub(crate) struct GameRepr {
     /// Kept under its old name so earlier saves still load.
     #[serde(default, rename = "hints_used")]
     tactics_used: u8,
+    #[serde(default)]
+    second_chance_used: bool,
     score: u32,
     streak: u32,
     elapsed_secs: u64,
@@ -56,6 +58,7 @@ impl From<Game> for GameRepr {
             mistakes: g.mistakes,
             max_mistakes: g.max_mistakes,
             tactics_used: g.tactics_used,
+            second_chance_used: g.second_chance_used,
             score: g.score,
             streak: g.streak,
             elapsed_secs: g.elapsed_secs,
@@ -95,6 +98,7 @@ impl TryFrom<GameRepr> for Game {
         game.mistakes = r.mistakes;
         game.max_mistakes = r.max_mistakes;
         game.tactics_used = r.tactics_used;
+        game.second_chance_used = r.second_chance_used;
         game.score = r.score;
         game.streak = r.streak;
         game.elapsed_secs = r.elapsed_secs;

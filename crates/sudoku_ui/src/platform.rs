@@ -88,6 +88,10 @@ mod imp {
 
     pub fn haptic(_kind: Haptic) {}
 
+    pub fn reduce_motion() -> bool {
+        false
+    }
+
     pub fn has_wake_lock() -> bool {
         false
     }
@@ -192,6 +196,11 @@ mod imp {
     /// Vibrates; does nothing where [`has_haptics`] is false.
     pub fn haptic(kind: Haptic) {
         call_js("__haptic", &kind.name().into());
+    }
+
+    /// The system asks for less animation (`prefers-reduced-motion`).
+    pub fn reduce_motion() -> bool {
+        js_flag("__reduceMotion")
     }
 
     pub fn has_wake_lock() -> bool {

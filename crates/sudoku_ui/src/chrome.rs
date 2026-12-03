@@ -61,6 +61,7 @@ impl SudokuApp {
         let theme = *self.theme();
         let score = self.game.score;
         let from = self.score_from;
+        let live = self.live(self.score_generation);
         div()
             .h(px(48.))
             .flex_none()
@@ -79,8 +80,9 @@ impl SudokuApp {
                             anim::id("score", 0, self.score_generation),
                             gpui::Animation::new(ms(650)).with_easing(anim::ease_out_cubic),
                             move |d, t| {
+                                let t = if live { t } else { 1.0 };
                                 let shown = from as f32 + (score as f32 - from as f32) * t;
-                                d.text_size(px(30. + anim::bump(t) * 4.)).child(format_score(shown.round() as u32))
+                                d.text_size(anim::font(30. + anim::bump(t) * 4.)).child(format_score(shown.round() as u32))
                             },
                         ),
                 ),
@@ -104,6 +106,8 @@ impl SudokuApp {
         let combo = 1 + (game.streak.min(12) / 4);
         let diff = game.difficulty();
         let wrong = theme.wrong;
+        let combo_live = self.live(self.combo_generation);
+        let mistake_live = self.live(self.mistake_generation);
 
         let label = |text: &'static str| div().h(px(18.)).text_sm().text_color(theme.text_muted).child(text);
         // Fixed-height value slot: animations inside it can't push other rows around.
@@ -117,7 +121,7 @@ impl SudokuApp {
                 value(format!("x{combo}")).with_animation(
                     anim::id("combo", 0, self.combo_generation),
                     gpui::Animation::new(ms(500)).with_easing(anim::ease_out_elastic),
-                    |d, t| d.text_size(px(19. + (1.0 - t.clamp(0.0, 1.0)) * 8.)),
+                    move |d, t| d.text_size(anim::font(19. + if combo_live { (1.0 - t.clamp(0.0, 1.0)) * 8. } else { 0.0 })),
                 ),
             ),
         );
@@ -136,7 +140,10 @@ impl SudokuApp {
                 value(err_text).when(mistakes > 0, |d| d.text_color(wrong)).relative().with_animation(
                     anim::id("err", 0, self.mistake_generation),
                     gpui::Animation::new(ms(500)),
-                    |d, t| d.left(px(anim::shake(t) * 6.)).text_size(px(19. + anim::bump(t) * 5.)),
+                    move |d, t| {
+                        let t = if mistake_live { t } else { 1.0 };
+                        d.left(px(anim::shake(t) * 6.)).text_size(anim::font(19. + anim::bump(t) * 5.))
+                    },
                 ),
             ),
         );
@@ -311,6 +318,7 @@ impl SudokuApp {
             let remaining = 9usize.saturating_sub(self.game.digit_count(d));
             let done = remaining == 0;
             let generation = self.pad_generation[d as usize];
+            let live = self.live(generation);
             let color = if notes { theme.text_muted } else { theme.accent };
             let pulse = alpha(theme.accent, 0.22);
             let clear = alpha(theme.accent, 0.0);
@@ -360,6 +368,7 @@ impl SudokuApp {
                             anim::id("pad", d, generation),
                             gpui::Animation::new(ms(if done { 450 } else { 300 })),
                             move |el, t| {
+                                let t = if live { t } else { 1.0 };
                                 if done {
                                     // Digit finished: it fades away.
                                     el.opacity(1.0 - anim::ease_out_cubic(t))

@@ -20,7 +20,7 @@ impl SudokuApp {
         let last = stage + 1 == TACTIC_STAGES;
         let body = lang.tactic_text(s, stage);
         let primary_label: String = if last { lang.tactic_apply(s) } else { t.next.into() };
-        let warm = gpui::rgb(0xf5c242);
+        let warm = theme.warm;
         let level = s.tactic.level();
         let level_color = match level {
             0 => theme.success,

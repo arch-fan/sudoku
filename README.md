@@ -154,6 +154,7 @@ GPUI at all (CLI, server, tests, another UI toolkit).
 | `T` or `H` | tactic |
 | `P` or `Esc` | pause (`Esc` also closes the difficulty sheet) |
 | `Enter` / `←` / `Esc` | tactic card: next / back / close |
+| `F7` | debug builds only: toggle reduced motion |
 | `F8` | debug builds only: play one correct digit (try streaks) |
 | `F9` | debug builds only: fill every open cell but one |
 

@@ -10,8 +10,29 @@ const CACHE = "sudoku-v2";
 const SHELL = ["./", "./index.html", "./manifest.webmanifest", "./icons/apple-touch-icon.png", "./icons/icon-192.png", "./icons/icon-512.png"];
 const HASHED = /-[0-9a-f]{16}(_bg)?\.(js|wasm)$/;
 
+// The build files index.html points at. On a first visit the page fetched them before
+// this worker existed, so they sit in the HTTP cache but not in ours: without this the
+// app could only start offline after a second launch with a connection.
+async function precacheBuild(cache) {
+  const res = await fetch("./index.html", { cache: "no-cache" });
+  if (!res.ok) return;
+  const html = await res.clone().text();
+  await cache.put("./index.html", res);
+  const files = new Set(html.match(/sudoku-web-[0-9a-f]{16}(?:_bg)?\.(?:js|wasm)/g) || []);
+  await Promise.all([...files].map(async (file) => {
+    if (!(await cache.match("./" + file))) await cache.add("./" + file);
+  }));
+}
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(CACHE)
+      .then(async (cache) => {
+        await cache.addAll(SHELL);
+        await precacheBuild(cache).catch(() => {}); // best effort: fetches fill it in later
+      })
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener("activate", (event) => {
@@ -48,10 +69,14 @@ async function cacheFirst(event, req) {
 }
 
 async function networkFirst(event, req) {
-  try {
-    const res = await Promise.race([fetch(req), timeout(3000)]);
+  // Kept going after the timeout: a late answer still refreshes the cache.
+  const network = fetch(req).then((res) => {
     if (res.ok) event.waitUntil(store(req, res.clone()));
     return res;
+  });
+  network.catch(() => {});
+  try {
+    return await Promise.race([network, timeout(3000)]);
   } catch (e) {
     const hit = await caches.match(req, { ignoreSearch: req.mode === "navigate" });
     if (hit) return hit;
@@ -59,7 +84,8 @@ async function networkFirst(event, req) {
       const shell = await caches.match("./index.html");
       if (shell) return shell;
     }
-    return Response.error();
+    // Nothing cached to fall back on: a slow answer beats none.
+    return network.catch(() => Response.error());
   }
 }
 

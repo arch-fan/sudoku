@@ -250,7 +250,7 @@ impl SudokuApp {
 
         // Flash / ripple layer (unit completion wave, hint glow, wrong flash).
         let flash = self.flash_fx[i];
-        if flash.kind != FlashFx::None {
+        if flash.kind != FlashFx::None && self.live(flash.generation) {
             let (color, delay, dur) = match flash.kind {
                 FlashFx::Wave { delay_ms } => (theme.flash, delay_ms, 620),
                 FlashFx::Hint => (gpui::rgb(0xf5c242), 0, 900),
@@ -300,7 +300,7 @@ impl SudokuApp {
                     .with_animation(
                         anim::id("preview", i, generation),
                         gpui::Animation::new(ms(420)).with_easing(anim::ease_out_back),
-                        move |d, t| d.text_size(px(fs * (0.3 + 0.7 * t))).opacity(t.clamp(0.0, 1.0)),
+                        move |d, t| d.text_size(anim::font(fs * (0.3 + 0.7 * t))).opacity(t.clamp(0.0, 1.0)),
                     ),
             );
         } else if cell.value != 0 {
@@ -313,7 +313,7 @@ impl SudokuApp {
 
         // Fading ghost of something that just disappeared.
         let ghost = self.ghosts[i];
-        if ghost.digit != 0 && ghost.generation > self.board_generation {
+        if ghost.digit != 0 && self.live(ghost.generation) {
             let (fs, color, pos) = if ghost.value {
                 (cs * VALUE_SCALE, theme.user, None)
             } else {
@@ -342,14 +342,14 @@ impl SudokuApp {
                         gpui::Animation::new(ms(if ghost.value { 260 } else { 420 })),
                         move |d, t| {
                             let s = if pos.is_some() { 1.0 + t * 0.9 } else { 1.0 - t * 0.5 };
-                            d.text_size(px(fs * s)).opacity(1.0 - anim::ease_out_cubic(t))
+                            d.text_size(anim::font(fs * s)).opacity(1.0 - anim::ease_out_cubic(t))
                         },
                     ),
             );
         }
 
         // "+40" floating above the cell that scored.
-        if let Some(f) = self.floating.as_ref().filter(|f| f.idx == i) {
+        if let Some(f) = self.floating.as_ref().filter(|f| f.idx == i && self.live(f.generation)) {
             let accent = theme.success;
             el = el.child(deferred(
                 div()
@@ -405,13 +405,13 @@ impl SudokuApp {
 
         let fx = self.content_fx[i];
         let wrong = theme.wrong;
-        match fx.kind {
+        match if self.live(fx.generation) { fx.kind } else { ContentFx::None } {
             ContentFx::Pop | ContentFx::Hint | ContentFx::Undo => text
                 .with_animation(
                     anim::id("pop", i, fx.generation),
                     gpui::Animation::new(ms(if fx.kind == ContentFx::Hint { 600 } else { 380 }))
                         .with_easing(anim::ease_out_back),
-                    move |d, t| d.text_size(px(fs * (0.3 + 0.7 * t))).opacity(t.clamp(0.0, 1.0)),
+                    move |d, t| d.text_size(anim::font(fs * (0.3 + 0.7 * t))).opacity(t.clamp(0.0, 1.0)),
                 )
                 .into_any_element(),
             ContentFx::Wrong => text
@@ -421,7 +421,7 @@ impl SudokuApp {
                     move |d, t| {
                         let pop = anim::ease_out_back((t * 2.0).min(1.0));
                         d.left(px(anim::shake(t) * cs * 0.14))
-                            .text_size(px(fs * (0.4 + 0.6 * pop)))
+                            .text_size(anim::font(fs * (0.4 + 0.6 * pop)))
                             .text_color(wrong)
                     },
                 )
@@ -432,7 +432,7 @@ impl SudokuApp {
                     delayed(delay_ms, 360, anim::ease_out_back),
                     move |d, phase, t| {
                         let t = if phase == 0 { 0.0 } else { t };
-                        d.text_size(px(fs * (0.2 + 0.8 * t))).opacity(t.clamp(0.0, 1.0))
+                        d.text_size(anim::font(fs * (0.2 + 0.8 * t))).opacity(t.clamp(0.0, 1.0))
                     },
                 )
                 .into_any_element(),
@@ -514,12 +514,12 @@ impl SudokuApp {
                     .text_color(color)
                     .when(highlighted || role.is_some(), |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(d.to_string());
-                let label = if nfx.digit == d {
+                let label = if nfx.digit == d && self.live(nfx.generation) {
                     label
                         .with_animation(
                             anim::id("note", i * 10 + d as usize, nfx.generation),
                             gpui::Animation::new(ms(320)).with_easing(anim::ease_out_back),
-                            move |el, t| el.text_size(px(fs * (0.2 + 0.8 * t))).opacity(t.clamp(0.0, 1.0)),
+                            move |el, t| el.text_size(anim::font(fs * (0.2 + 0.8 * t))).opacity(t.clamp(0.0, 1.0)),
                         )
                         .into_any_element()
                 } else {
