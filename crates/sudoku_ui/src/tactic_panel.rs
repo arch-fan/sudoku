@@ -42,19 +42,26 @@ impl SudokuApp {
         // (concentric: display radius minus the gap), and its content clears the
         // home indicator.
         let docked = !m.landscape;
+        // In a browser tab the sheet is short (the toolbar takes the room below it):
+        // tighter padding lets a three-line explanation fit without scrolling.
+        let compact = docked && m.viewport.height - m.sheet_top < px(190.);
         let along_sides = m.viewport.width - m.board <= px(2.0 * SHEET_INSET + 2.0);
         let bottom_radius = if docked && along_sides && m.screen_radius > px(SHEET_INSET + 22.0) {
             m.screen_radius - px(SHEET_INSET)
         } else {
             px(22.)
         };
-        let bottom_pad = if docked { (m.safe_bottom - px(SHEET_INSET)).max(px(0.)) + px(14.) } else { px(12.) };
+        let bottom_pad = if docked {
+            (m.safe_bottom - px(SHEET_INSET)).max(px(0.)) + px(if compact { 10. } else { 14. })
+        } else {
+            px(12.)
+        };
 
         div()
             .id("tactic-panel")
             .size_full()
             .px(if docked { px(20.) } else { px(16.) })
-            .pt(if docked { px(16.) } else { px(12.) })
+            .pt(if docked && !compact { px(16.) } else { px(12.) })
             .pb(bottom_pad)
             .rounded_t(px(if docked { 26. } else { 22. }))
             .rounded_b(bottom_radius)
@@ -64,7 +71,7 @@ impl SudokuApp {
             .shadow_lg()
             .flex()
             .flex_col()
-            .gap_1p5()
+            .gap(px(if compact { 4. } else { 6. }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             // header: icon, technique name, difficulty level, close
             .child(
