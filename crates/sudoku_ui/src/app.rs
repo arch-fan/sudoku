@@ -774,8 +774,18 @@ pub struct Metrics {
     pub pad_font: f32,
     pub pad_h: Pixels,
     pub actions_h: Pixels,
+    /// The raw bottom safe-area inset (home indicator), without padding.
+    pub safe_bottom: Pixels,
+    /// The display's corner radius, 0 when unknown (see index.html).
+    pub screen_radius: Pixels,
+    /// Portrait: where the controls (actions + pad) start, i.e. the top of
+    /// the tactic sheet that replaces them, docked to the bottom edge.
+    pub sheet_top: Pixels,
     pub viewport: gpui::Size<Pixels>,
 }
+
+/// Gap between a sheet docked at the bottom and the screen edges.
+pub const SHEET_INSET: f32 = 8.0;
 
 const HEADER_H: f32 = 48.0;
 const STATS_H: f32 = 64.0;
@@ -834,6 +844,9 @@ impl Metrics {
                 pad_font: (key_h * 0.6).min(key_w * 0.45).clamp(22.0, 46.0),
                 pad_h: px(pad_h),
                 actions_h: px(actions_h),
+                safe_bottom: px(safe.bottom),
+                screen_radius: px(safe.corner_radius),
+                sheet_top: px(0.0),
                 viewport,
             };
         }
@@ -842,6 +855,11 @@ impl Metrics {
         let (pad_font, pad_h) = pad(board);
         let used = HEADER_H + STATS_H + portrait_actions_h + pad_h + board;
         let gap = ((avail_h - used) / 5.0).clamp(8.0, 34.0);
+        // The game column is centered vertically: header, stats, board and
+        // controls separated by three gaps.
+        let above_controls = HEADER_H + STATS_H + board + 3.0 * gap;
+        let column = above_controls + portrait_actions_h + gap + pad_h;
+        let sheet_top = top + (avail_h - column).max(0.0) / 2.0 + above_controls;
         Metrics {
             board: px(board),
             gap: px(gap),
@@ -859,6 +877,9 @@ impl Metrics {
             pad_font,
             pad_h: px(pad_h),
             actions_h: px(portrait_actions_h),
+            safe_bottom: px(safe.bottom),
+            screen_radius: px(safe.corner_radius),
+            sheet_top: px(sheet_top),
             viewport,
         }
     }
@@ -940,6 +961,21 @@ impl Render for SudokuApp {
                         .child(self.render_board(&m, cx))
                         .child(self.render_controls(&m, cx)),
                 )
+                // Portrait: the tactic card is a sheet docked to the bottom edge,
+                // over the controls it replaces.
+                .when(self.tactic.is_some(), |root| {
+                    root.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(m.sheet_top)
+                            .bottom(px(SHEET_INSET))
+                            .flex()
+                            .justify_center()
+                            .child(div().w(m.board).h_full().child(self.render_tactic_panel(&m, cx))),
+                    )
+                })
                 .children(self.render_overlays(&m, cx)),
         }
     }

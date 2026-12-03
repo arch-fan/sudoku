@@ -192,6 +192,11 @@ impl SudokuApp {
     pub fn render_controls(&self, m: &Metrics, cx: &mut Context<Self>) -> impl IntoElement {
         let height = m.actions_h + m.gap + m.pad_h;
         let inner = if self.tactic.is_some() {
+            if !m.landscape {
+                // Portrait: shown as a sheet docked to the bottom edge (see app.rs);
+                // this box keeps the layout from moving.
+                return div().h(height).flex_none();
+            }
             self.render_tactic_panel(m, cx).into_any_element()
         } else {
             div()

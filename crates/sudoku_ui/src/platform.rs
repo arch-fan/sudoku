@@ -36,6 +36,8 @@ pub struct SafeArea {
     pub right: f32,
     pub bottom: f32,
     pub left: f32,
+    /// The display's corner radius, or 0 when unknown / square.
+    pub corner_radius: f32,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -144,7 +146,13 @@ mod imp {
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0) as f32
         };
-        SafeArea { top: read("__safeTop"), right: read("__safeRight"), bottom: read("__safeBottom"), left: read("__safeLeft") }
+        SafeArea {
+            top: read("__safeTop"),
+            right: read("__safeRight"),
+            bottom: read("__safeBottom"),
+            left: read("__safeLeft"),
+            corner_radius: read("__cornerRadius"),
+        }
     }
 
     /// Calls a helper function index.html puts on `window`.

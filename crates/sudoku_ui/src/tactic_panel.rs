@@ -5,12 +5,12 @@
 use gpui::{AnimationExt as _, Context, FontWeight, MouseButton, div, prelude::*, px};
 
 use crate::anim::{self, ms};
-use crate::app::{Metrics, SudokuApp, TACTIC_STAGES};
+use crate::app::{Metrics, SHEET_INSET, SudokuApp, TACTIC_STAGES};
 use crate::assets::{Icon, icon};
 use crate::theme::alpha;
 
 impl SudokuApp {
-    pub fn render_tactic_panel(&self, _m: &Metrics, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn render_tactic_panel(&self, m: &Metrics, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *self.theme();
         let lang = self.lang();
         let t = self.t();
@@ -37,12 +37,27 @@ impl SudokuApp {
                 .bg(if k <= stage { theme.accent } else { theme.surface_hover })
         }));
 
+        // Portrait: docked to the bottom edge. Where it also runs along the side
+        // edges (phones), its bottom corners follow the display's rounded corners
+        // (concentric: display radius minus the gap), and its content clears the
+        // home indicator.
+        let docked = !m.landscape;
+        let along_sides = m.viewport.width - m.board <= px(2.0 * SHEET_INSET + 2.0);
+        let bottom_radius = if docked && along_sides && m.screen_radius > px(SHEET_INSET + 22.0) {
+            m.screen_radius - px(SHEET_INSET)
+        } else {
+            px(22.)
+        };
+        let bottom_pad = if docked { (m.safe_bottom - px(SHEET_INSET)).max(px(0.)) + px(14.) } else { px(12.) };
+
         div()
             .id("tactic-panel")
             .size_full()
-            .px_4()
-            .py_3()
-            .rounded(px(22.))
+            .px(if docked { px(20.) } else { px(16.) })
+            .pt(if docked { px(16.) } else { px(12.) })
+            .pb(bottom_pad)
+            .rounded_t(px(if docked { 26. } else { 22. }))
+            .rounded_b(bottom_radius)
             .bg(theme.surface)
             .border_1()
             .border_color(alpha(theme.accent, 0.35))

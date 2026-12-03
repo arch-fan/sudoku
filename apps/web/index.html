@@ -113,6 +113,26 @@
           window.__safeRight = parseFloat(cs.paddingRight) || 0;
           window.__safeBottom = parseFloat(cs.paddingBottom) || 0;
           window.__safeLeft = parseFloat(cs.paddingLeft) || 0;
+          window.__cornerRadius = cornerRadius();
+        }
+        // The display's corner radius (pt), so UI docked at the screen edge can follow it.
+        // No web API exposes it, so: Apple's published values by screen size, for iOS
+        // devices with a home indicator (Face ID); 0 (unknown / square) everywhere else.
+        function cornerRadius() {
+          if (!(typeof CSS !== "undefined" && CSS.supports && CSS.supports("-webkit-touch-callout", "none"))) return 0;
+          if (!window.screen || !(window.__safeBottom > 0 || window.__safeLeft > 0 || window.__safeRight > 0)) return 0;
+          var s = Math.min(screen.width, screen.height), l = Math.max(screen.width, screen.height);
+          if (s >= 700) return 18; // iPad Pro / Air / mini with Face ID-era displays
+          var table = [
+            [440, 956, 62], [402, 874, 62], [420, 912, 62], // 16/17 Pro (Max), Air
+            [430, 932, 55], [393, 852, 55],                 // 14 Pro Max…16 Plus, 14 Pro…16
+            [428, 926, 53.33], [390, 844, 47.33],           // 12/13 (Pro Max), 12–14
+            [414, 896, 41.5], [375, 812, 39],               // XR/11 (Max), X/XS/11 Pro, minis
+          ];
+          for (var i = 0; i < table.length; i++) {
+            if (table[i][0] === s && table[i][1] === l) return table[i][2];
+          }
+          return 47; // an iPhone we don't know yet: a middle value
         }
         window.addEventListener("resize", update);
         window.addEventListener("orientationchange", function () { setTimeout(update, 300); });
@@ -124,14 +144,18 @@
       })();
       // Haptics for the Rust UI: `__haptic(kind)` with kind = light | medium | error | success.
       // Android has navigator.vibrate. iOS has no vibration API, but since iOS 18 toggling a
-      // <input type=checkbox switch> plays the system haptic, also from a label click made
-      // inside a user gesture (the Rust side calls this from the touch handler itself).
+      // <input type=checkbox switch> plays the system haptic, also from a label click. WebKit
+      // only honors that click inside a user gesture, which for touch means `touchend`: game
+      // input reacts on touch-down, so while a finger is down the haptic is queued and played
+      // when it lifts (the strongest one wins if several were queued).
       (function () {
         var coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
         var canVibrate = coarse && typeof navigator.vibrate === "function";
-        var iosSwitch = !canVibrate && typeof CSS !== "undefined" && CSS.supports &&
-          CSS.supports("-webkit-touch-callout", "none") && "switch" in HTMLInputElement.prototype;
-        window.__hasHaptics = canVibrate || iosSwitch;
+        var ios = !canVibrate && typeof CSS !== "undefined" && !!CSS.supports &&
+          CSS.supports("-webkit-touch-callout", "none");
+        window.__hasHaptics = canVibrate || ios;
+        var rank = { light: 1, medium: 2, success: 3, error: 4 };
+        var touching = false, pending = null;
         function tick() {
           var label = document.createElement("label");
           label.setAttribute("aria-hidden", "true");
@@ -146,14 +170,36 @@
         }
         var vibrate = { light: 8, medium: 18, error: [30, 60, 30], success: [15, 50, 15, 50, 30] };
         var ticks = { light: 1, medium: 1, error: 2, success: 2 };
-        window.__haptic = function (kind) {
+        function play(kind) {
           try {
-            if (canVibrate) navigator.vibrate(vibrate[kind] || 8);
-            else if (iosSwitch) for (var i = 0; i < (ticks[kind] || 1); i++) {
+            for (var i = 0; i < (ticks[kind] || 1); i++) {
               if (i === 0) tick(); else setTimeout(tick, i * 110);
             }
           } catch (e) {}
+        }
+        window.__haptic = function (kind) {
+          if (canVibrate) {
+            try { navigator.vibrate(vibrate[kind] || 8); } catch (e) {}
+          } else if (ios) {
+            if (!touching) play(kind);
+            else if (!pending || rank[kind] > rank[pending]) pending = kind;
+          }
         };
+        if (ios) {
+          // Registered before the app's own listeners, so this runs first on touch-down.
+          window.addEventListener("pointerdown", function (e) {
+            if (e.pointerType === "touch") touching = true;
+          }, { capture: true, passive: true });
+          function lifted(e) {
+            touching = e.touches && e.touches.length > 0;
+            if (pending) { var k = pending; pending = null; play(k); }
+          }
+          window.addEventListener("touchend", lifted, { capture: true, passive: true });
+          window.addEventListener("touchcancel", function (e) {
+            touching = e.touches && e.touches.length > 0;
+            pending = null;
+          }, { capture: true, passive: true });
+        }
       })();
 
       // Screen Wake Lock for the Rust UI: `__keepAwake(true)` while a game is being played.
