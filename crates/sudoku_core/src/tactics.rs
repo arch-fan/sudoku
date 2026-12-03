@@ -230,6 +230,50 @@ impl Step {
 
 /// Finds the next step for `game`, preferring a simple one on `preferred`.
 pub fn next_step(game: &Game, preferred: Option<Idx>) -> Option<Step> {
+    find_step(game, preferred, MAX_LEVEL)
+}
+
+/// The highest [`Tactic::level`]: trial and error.
+pub const MAX_LEVEL: u8 = 4;
+
+/// How hard a puzzle is to solve by hand with this engine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Rating {
+    /// The highest [`Tactic::level`] the solve needed.
+    pub level: u8,
+    /// Some cell only fell to a naked single, which is harder to spot than a
+    /// hidden one: no row, column or box points at it.
+    pub naked_single: bool,
+    /// Steps taken at `level` (for level 0, every placement).
+    pub steps_at_level: u16,
+}
+
+/// Solves `puzzle` the way the coach would, easiest technique first, and
+/// reports what it took. `None` when it needs a technique above `max_level`,
+/// which is found out without running those (slower) searches.
+pub fn rate(puzzle: &crate::Puzzle, max_level: u8) -> Option<Rating> {
+    let mut game = Game::new(puzzle.clone());
+    let mut rating = Rating::default();
+    while game.status == crate::GameStatus::Playing {
+        let step = find_step(&game, None, max_level)?;
+        let level = step.tactic.level();
+        match level.cmp(&rating.level) {
+            std::cmp::Ordering::Greater => (rating.level, rating.steps_at_level) = (level, 1),
+            std::cmp::Ordering::Equal => rating.steps_at_level += 1,
+            std::cmp::Ordering::Less => {}
+        }
+        rating.naked_single |= matches!(step.tactic, Tactic::NakedSingle { .. });
+        let placed = step.place.is_some_and(|(cell, _)| game.reveal(cell) != crate::MoveOutcome::Ignored);
+        let noted = !step.notes.is_empty() && game.set_notes(&step.notes);
+        if !placed && !noted {
+            return None; // a step that changes nothing would loop forever
+        }
+    }
+    Some(rating)
+}
+
+/// [`next_step`] limited to techniques of [`Tactic::level`] `<= max_level`.
+fn find_step(game: &Game, preferred: Option<Idx>, max_level: u8) -> Option<Step> {
     if game.status != crate::GameStatus::Playing {
         return None;
     }
@@ -273,29 +317,36 @@ pub fn next_step(game: &Game, preferred: Option<Idx>) -> Option<Step> {
         return Some(s);
     }
 
-    // 3. Candidate techniques, easiest first.
+    // 3. Candidate techniques, easiest first, one tier per `Tactic::level`.
     let f = &noted;
-    let found = f
-        .locked_candidates()
-        .or_else(|| f.naked_subset(2))
-        .or_else(|| f.hidden_subset(2))
-        .or_else(|| f.naked_subset(3))
-        .or_else(|| f.hidden_subset(3))
-        .or_else(|| f.fish(2))
-        .or_else(|| f.y_wing())
-        .or_else(|| f.skyscraper())
-        .or_else(|| f.two_string_kite())
-        .or_else(|| f.naked_subset(4))
-        .or_else(|| f.hidden_subset(4))
-        .or_else(|| f.xyz_wing())
-        .or_else(|| f.fish(3))
-        .or_else(|| f.unique_rectangle())
-        .or_else(|| f.simple_coloring())
-        .or_else(|| f.xy_chain())
-        .or_else(|| f.fish(4))
-        .or_else(|| f.contradiction(game));
-    if found.is_some() {
-        return found;
+    let tiers: [&dyn Fn() -> Option<Step>; MAX_LEVEL as usize] = [
+        &|| {
+            f.locked_candidates()
+                .or_else(|| f.naked_subset(2))
+                .or_else(|| f.hidden_subset(2))
+                .or_else(|| f.naked_subset(3))
+                .or_else(|| f.hidden_subset(3))
+        },
+        &|| f.fish(2).or_else(|| f.y_wing()).or_else(|| f.skyscraper()).or_else(|| f.two_string_kite()),
+        &|| {
+            f.naked_subset(4)
+                .or_else(|| f.hidden_subset(4))
+                .or_else(|| f.xyz_wing())
+                .or_else(|| f.fish(3))
+                .or_else(|| f.unique_rectangle())
+                .or_else(|| f.simple_coloring())
+                .or_else(|| f.xy_chain())
+                .or_else(|| f.fish(4))
+        },
+        &|| f.contradiction(game),
+    ];
+    for tier in tiers.iter().take(max_level as usize) {
+        if let Some(step) = tier() {
+            return Some(step);
+        }
+    }
+    if max_level < MAX_LEVEL {
+        return None;
     }
 
     // 4. Last resort: reveal the most constrained cell.
@@ -1205,7 +1256,6 @@ mod tests {
                 givens,
                 solution,
                 difficulty: Difficulty::Extreme,
-                technique: crate::grader::Technique::Advanced,
                 seed: 0,
             };
             let steps = solve_with_steps(Game::new(puzzle));

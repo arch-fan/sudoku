@@ -95,7 +95,7 @@ to the save as `sudoku.save.v1.bak` / `save.json.bak`.
 ```
 crates/
   sudoku_core/   pure engine, no GPUI (optional `serde` feature for save files)
-                 grid · solver · grader · generator · tactics (explainable step engine) · game
+                 grid · solver · generator · tactics (explainable step engine, also rates puzzles) · game
   sudoku_ui/     every screen and animation, written once with GPUI
                  app (state, navigation, input) · home (play/records/settings tabs)
                  board · chrome (header/stats/actions/numpad) · tactic_panel
@@ -114,8 +114,14 @@ GPUI at all (CLI, server, tests, another UI toolkit).
 ## Gameplay
 
 * 5 difficulties: Fácil, Medio, Difícil, Experto, Extremo (Easy → Extreme). Puzzles always have a unique solution
-  and are rated by the human techniques needed to solve them (singles → locked candidates →
-  pairs/triples → advanced), not just by the number of givens.
+  and are rated by solving them with the tactics engine itself, so a puzzle needs exactly what
+  its difficulty announces, never more and never less:
+  * **Fácil**: full houses and hidden singles, 43 clues.
+  * **Medio**: singles of any kind, 32 clues.
+  * **Difícil**: locked candidates (pointing / claiming), pairs and triples.
+  * **Experto**: X-Wing, wings, Skyscraper, coloring, XY-Chain... every named pattern, but
+    never trial and error.
+  * **Extremo**: no pattern is enough; some candidate has to be assumed and refuted.
 * Undo, erase, notes, 3 mistakes allowed (with a second chance; can be turned off), timer, pause.
 * **Tactics button** (unlimited): a tactics engine finds the next step a human would take and
   teaches it in 3 stages — the idea behind the technique, where it is on this board (pattern and

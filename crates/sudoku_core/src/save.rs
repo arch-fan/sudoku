@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use crate::difficulty::Difficulty;
 use crate::game::{Cell, Game, GameStatus};
 use crate::generator::Puzzle;
-use crate::grader::Technique;
 use crate::grid::{Grid, Notes};
 
 #[derive(Serialize, Deserialize)]
@@ -14,7 +13,6 @@ pub(crate) struct GameRepr {
     givens: String,
     solution: String,
     difficulty: Difficulty,
-    technique: Technique,
     seed: u64,
     values: String,
     notes: Vec<u16>,
@@ -46,7 +44,6 @@ impl From<Game> for GameRepr {
             givens: grid_string(&g.puzzle.givens),
             solution: grid_string(&g.puzzle.solution),
             difficulty: g.puzzle.difficulty,
-            technique: g.puzzle.technique,
             seed: g.puzzle.seed,
             values: grid_string(&values),
             notes: g.cells.iter().map(|c| c.notes.0).collect(),
@@ -77,7 +74,7 @@ impl TryFrom<GameRepr> for Game {
         if r.notes.len() != 81 || r.scored.len() != 81 {
             return Err("bad lengths".into());
         }
-        let puzzle = Puzzle { givens, solution, difficulty: r.difficulty, technique: r.technique, seed: r.seed };
+        let puzzle = Puzzle { givens, solution, difficulty: r.difficulty, seed: r.seed };
         let mut game = Game::new(puzzle);
         for i in 0..81 {
             game.cells[i] = Cell { value: values.0[i], given: givens.0[i] != 0, notes: Notes(r.notes[i]) };
@@ -123,5 +120,16 @@ mod tests {
         assert_eq!(back.cell(i).value, g.solution(i));
         assert_eq!(back.score, g.score);
         assert!(back.can_undo());
+    }
+
+    /// Saves written before puzzles were rated by the tactics engine carry a
+    /// `technique` field: it is ignored, the game still loads.
+    #[test]
+    fn loads_a_save_with_the_retired_technique_field() {
+        let g = Game::new(generate(Difficulty::Expert, 5));
+        let mut json = serde_json::to_value(&g).unwrap();
+        json["technique"] = "Advanced".into();
+        let back: Game = serde_json::from_value(json).unwrap();
+        assert_eq!(back.puzzle().givens, g.puzzle().givens);
     }
 }

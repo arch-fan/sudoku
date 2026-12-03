@@ -77,3 +77,8 @@ panic = "abort"
 
 [profile.web-dev.package.sudoku_core]
 opt-level = 3
+
+# The engine is small and hot (every new game rates dozens of candidate puzzles):
+# speed over size, unlike the rest of the web bundle.
+[profile.web-release.package.sudoku_core]
+opt-level = 3
