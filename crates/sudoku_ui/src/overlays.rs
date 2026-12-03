@@ -76,7 +76,11 @@ impl SudokuApp {
                         anim::id(key, "card", generation),
                         delayed(delay_ms, 520, anim::ease_out_back),
                         |d, phase, t| {
-                            let t = if phase == 0 { 0.0 } else { t };
+                            // Still waiting to appear: laid out but not painted, so
+                            // a tap meant for the board can't press its buttons.
+                            if phase == 0 {
+                                return d.invisible();
+                            }
                             d.top(px((1.0 - t) * 60.)).opacity(t.clamp(0.0, 1.0))
                         },
                     ),

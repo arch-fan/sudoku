@@ -86,6 +86,10 @@ No server. Settings, statistics/records and the game in progress are saved as JS
 The game is saved after every move (and every few seconds for the timer) and is restored on
 launch (**Continue** on the home screen). The app pauses itself when it goes to the background.
 
+A save that can't be read in full (another version's format, a damaged file) is not thrown
+away: settings, records and the game are read independently, and the original is kept next
+to the save as `sudoku.save.v1.bak` / `save.json.bak`.
+
 ## Project layout
 
 ```

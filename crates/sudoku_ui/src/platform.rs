@@ -65,6 +65,13 @@ mod imp {
         }
     }
 
+    /// Sets aside a save that couldn't be read in full, next to the real one.
+    pub fn backup_save(json: &str) {
+        if let Some(path) = save_path() {
+            let _ = std::fs::write(path.with_extension("json.bak"), json);
+        }
+    }
+
     pub fn preferred_lang() -> Lang {
         std::env::var("LANG").map(|l| Lang::from_tag(&l)).unwrap_or_default()
     }
@@ -105,6 +112,13 @@ mod imp {
     pub fn write_save(json: &str) {
         if let Some(s) = storage() {
             let _ = s.set_item(KEY, json);
+        }
+    }
+
+    /// Sets aside a save that couldn't be read in full, next to the real one.
+    pub fn backup_save(json: &str) {
+        if let Some(s) = storage() {
+            let _ = s.set_item(&format!("{KEY}.bak"), json);
         }
     }
 

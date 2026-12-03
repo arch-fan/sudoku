@@ -94,6 +94,12 @@ pub struct Game {
 }
 
 impl Game {
+    /// Mistakes allowed by default. The win bonus is measured against this
+    /// budget whatever `max_mistakes` is.
+    pub const MISTAKE_LIMIT: u8 = 3;
+    /// `max_mistakes` for a game that is never lost on mistakes.
+    pub const NO_MISTAKE_LIMIT: u8 = u8::MAX;
+
     pub fn new(puzzle: Puzzle) -> Game {
         let mut cells = [Cell::default(); 81];
         for (i, cell) in cells.iter_mut().enumerate() {
@@ -107,7 +113,7 @@ impl Game {
             history: Vec::new(),
             scored: [false; 81],
             mistakes: 0,
-            max_mistakes: 3,
+            max_mistakes: Self::MISTAKE_LIMIT,
             score: 0,
             streak: 0,
             elapsed_secs: 0,
@@ -214,14 +220,17 @@ impl Game {
                 if award {
                     let base = self.difficulty().base_points();
                     let speed = 1800u64.saturating_sub(self.elapsed_secs) as u32 / 10;
-                    points += base * 10 + speed + (self.max_mistakes - self.mistakes) as u32 * base * 2;
+                    // Unused mistakes of the standard budget, so playing without a
+                    // limit scores the same as playing with one.
+                    let spare = Self::MISTAKE_LIMIT.min(self.max_mistakes).saturating_sub(self.mistakes);
+                    points += base * 10 + speed + spare as u32 * base * 2;
                 }
             }
             self.score += points;
         } else {
             self.streak = 0;
-            self.mistakes += 1;
-            if self.mistakes >= self.max_mistakes {
+            self.mistakes = self.mistakes.saturating_add(1);
+            if self.max_mistakes != Self::NO_MISTAKE_LIMIT && self.mistakes >= self.max_mistakes {
                 self.status = GameStatus::Lost;
             }
         }
@@ -333,7 +342,7 @@ impl Game {
     /// After losing: continue with one mistake left.
     pub fn second_chance(&mut self) {
         if self.status == GameStatus::Lost {
-            self.mistakes = self.max_mistakes - 1;
+            self.mistakes = self.max_mistakes.saturating_sub(1);
             self.status = GameStatus::Playing;
         }
     }
@@ -405,5 +414,34 @@ mod tests {
         }
         assert_eq!(g.status, GameStatus::Won);
         assert!(g.score > 0);
+    }
+
+    #[test]
+    fn no_mistake_limit_scores_like_the_default_limit() {
+        let perfect_score = |max_mistakes| {
+            let mut g = game();
+            g.max_mistakes = max_mistakes;
+            for i in 0..81 {
+                if g.cell(i).value == 0 {
+                    g.place(i, g.solution(i));
+                }
+            }
+            assert_eq!(g.status, GameStatus::Won);
+            g.score
+        };
+        assert_eq!(perfect_score(Game::NO_MISTAKE_LIMIT), perfect_score(Game::MISTAKE_LIMIT));
+    }
+
+    #[test]
+    fn no_mistake_limit_never_loses() {
+        let mut g = game();
+        g.max_mistakes = Game::NO_MISTAKE_LIMIT;
+        let i = empty_cell(&g);
+        let wrong: Vec<Digit> = (1..=9).filter(|&d| d != g.solution(i)).take(2).collect();
+        for k in 0..300 {
+            g.place(i, wrong[k % 2]);
+        }
+        assert_eq!(g.status, GameStatus::Playing);
+        assert_eq!(g.mistakes, u8::MAX);
     }
 }

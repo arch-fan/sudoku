@@ -161,7 +161,7 @@ impl SudokuApp {
 
         let mut save = SaveData::load();
         save.settings.theme = save.settings.theme.min(THEMES.len() - 1);
-        let current = save.current.take().filter(|g| g.status == GameStatus::Playing);
+        let current = save.current.take().filter(|g| g.status != GameStatus::Won);
         let has_game = current.is_some();
         let game = current.unwrap_or_else(|| Game::new(generate(Difficulty::Medium, seed())));
 
@@ -249,10 +249,11 @@ impl SudokuApp {
         }
     }
 
-    /// Writes settings, stats and the game in progress to local storage.
+    /// Writes settings, stats and the unfinished game to local storage. A lost
+    /// game counts as unfinished: it can still take its second chance.
     pub fn persist(&mut self) {
         self.ticks_since_save = 0;
-        self.save.current = (self.has_game && self.playing()).then(|| self.game.clone());
+        self.save.current = (self.has_game && self.game.status != GameStatus::Won).then(|| self.game.clone());
         self.save.store();
         self.save.current = None;
     }
@@ -326,13 +327,13 @@ impl SudokuApp {
     }
 
     fn max_mistakes(&self) -> u8 {
-        if self.save.settings.mistake_limit { 3 } else { u8::MAX }
+        if self.save.settings.mistake_limit { Game::MISTAKE_LIMIT } else { Game::NO_MISTAKE_LIMIT }
     }
 
     pub fn toggle_mistake_limit(&mut self, cx: &mut Context<Self>) {
         self.save.settings.mistake_limit ^= true;
         if self.playing() {
-            self.game.max_mistakes = self.max_mistakes().max(self.game.mistakes + 1);
+            self.game.max_mistakes = self.max_mistakes().max(self.game.mistakes.saturating_add(1));
         }
         self.persist();
         cx.notify();

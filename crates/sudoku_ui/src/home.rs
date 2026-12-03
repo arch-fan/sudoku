@@ -234,17 +234,10 @@ impl SudokuApp {
             .items_center()
             .justify_center()
             .gap_4()
-            .child(
-                div()
-                    .relative()
-                    // Entrance only on the very first home render of the session.
-                    .child(logo(&theme, self.tab_generation == 1, 30.))
-                    .with_animation(
-                        anim::id("logo-float", 0, 0),
-                        gpui::Animation::new(ms(3200)).repeat().with_easing(anim::ease_in_out_sine),
-                        |d, t| d.top(px(anim::bump(t) * -6.)),
-                    ),
-            )
+            // Entrance only on the very first home render of the session. No idle
+            // animation: a repeating one redraws the whole window on every frame
+            // for as long as the home screen is up.
+            .child(logo(&theme, self.tab_generation == 1, 30.))
             .child(
                 div()
                     .flex()

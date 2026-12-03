@@ -130,7 +130,7 @@ impl SudokuApp {
         );
 
         let mistakes = game.mistakes;
-        let err_text = if game.max_mistakes == u8::MAX { mistakes.to_string() } else { format!("{mistakes}/{}", game.max_mistakes) };
+        let err_text = if game.max_mistakes == sudoku_core::Game::NO_MISTAKE_LIMIT { mistakes.to_string() } else { format!("{mistakes}/{}", game.max_mistakes) };
         let err_col = div().flex_1().flex().flex_col().items_center().gap_0p5().child(label(t.mistakes)).child(
             slot().justify_center().child(
                 value(err_text).when(mistakes > 0, |d| d.text_color(wrong)).relative().with_animation(

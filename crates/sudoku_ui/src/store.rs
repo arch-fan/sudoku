@@ -139,9 +139,39 @@ pub struct SaveData {
 
 impl SaveData {
     pub fn load() -> SaveData {
-        crate::platform::read_save()
-            .and_then(|json| serde_json::from_str::<SaveData>(&json).ok())
-            .unwrap_or_default()
+        let Some(json) = crate::platform::read_save() else { return SaveData::default() };
+        let (data, intact) = Self::parse(&json);
+        if !intact {
+            // The next `store` overwrites the save: keep what couldn't be read.
+            crate::platform::backup_save(&json);
+        }
+        data
+    }
+
+    /// Reads a save. When it doesn't parse as a whole (another version's format,
+    /// a damaged file), each section is read on its own, so one unreadable part,
+    /// typically the game in progress, doesn't take the records and settings
+    /// with it. The flag is `false` when something had to be dropped.
+    fn parse(json: &str) -> (SaveData, bool) {
+        if let Ok(data) = serde_json::from_str::<SaveData>(json) {
+            return (data, true);
+        }
+        let Ok(serde_json::Value::Object(mut sections)) = serde_json::from_str(json) else {
+            return (SaveData::default(), false);
+        };
+        fn section<T: serde::de::DeserializeOwned + Default>(
+            sections: &mut serde_json::Map<String, serde_json::Value>,
+            key: &str,
+        ) -> T {
+            sections.remove(key).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        }
+        let data = SaveData {
+            version: SAVE_VERSION,
+            settings: section(&mut sections, "settings"),
+            stats: section(&mut sections, "stats"),
+            current: section(&mut sections, "current"),
+        };
+        (data, false)
     }
 
     pub fn store(&mut self) {
@@ -159,5 +189,62 @@ pub fn format_date(ts: i64) -> String {
     match chrono::Local.timestamp_opt(ts, 0) {
         chrono::LocalResult::Single(dt) => dt.format("%d/%m/%Y · %H:%M").to_string(),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> SaveData {
+        let mut data = SaveData::default();
+        data.settings.theme = 2;
+        data.settings.mistake_limit = false;
+        data.stats.best_streak = 7;
+        data.stats.per[1].won = 3;
+        data.stats.per[1].records.push(Record { score: 1234, time_secs: 300, mistakes: 1, hints: 0, date: 0 });
+        data.current = Some(Game::new(sudoku_core::generate(Difficulty::Easy, 7)));
+        data
+    }
+
+    #[test]
+    fn a_valid_save_loads_intact() {
+        let json = serde_json::to_string(&sample()).unwrap();
+        let (loaded, intact) = SaveData::parse(&json);
+        assert!(intact);
+        assert!(loaded.current.is_some());
+        assert_eq!(loaded.stats.per[1].records[0].score, 1234);
+    }
+
+    #[test]
+    fn an_unreadable_game_does_not_take_the_records_with_it() {
+        let mut json = serde_json::to_value(sample()).unwrap();
+        json["current"] = serde_json::json!({ "givens": "from another version" });
+        let (loaded, intact) = SaveData::parse(&json.to_string());
+        assert!(!intact);
+        assert!(loaded.current.is_none());
+        assert_eq!(loaded.settings.theme, 2);
+        assert!(!loaded.settings.mistake_limit);
+        assert_eq!(loaded.stats.best_streak, 7);
+        assert_eq!(loaded.stats.per[1].records[0].score, 1234);
+    }
+
+    #[test]
+    fn unreadable_records_do_not_take_the_settings_with_them() {
+        let mut json = serde_json::to_value(sample()).unwrap();
+        json["stats"] = serde_json::json!("corrupt");
+        let (loaded, intact) = SaveData::parse(&json.to_string());
+        assert!(!intact);
+        assert_eq!(loaded.settings.theme, 2);
+        assert_eq!(loaded.stats.best_streak, 0);
+        assert!(loaded.current.is_some());
+    }
+
+    #[test]
+    fn garbage_gives_a_fresh_save() {
+        let (loaded, intact) = SaveData::parse("not json {");
+        assert!(!intact);
+        assert!(loaded.current.is_none());
+        assert_eq!(loaded.stats.total_wins(), 0);
     }
 }
