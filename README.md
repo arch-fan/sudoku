@@ -122,7 +122,8 @@ GPUI at all (CLI, server, tests, another UI toolkit).
   * **Experto**: X-Wing, wings, Skyscraper, coloring, XY-Chain... every named pattern, but
     never trial and error.
   * **Extremo**: no pattern is enough; some candidate has to be assumed and refuted.
-* Undo, erase, notes, 3 mistakes allowed (with a second chance; can be turned off), timer, pause.
+* Undo, erase, notes, 3 mistakes allowed (with one second chance per game; the limit can be
+  turned off), timer, pause.
 * **Tactics button** (unlimited): a tactics engine finds the next step a human would take and
   teaches it in 3 stages — the idea behind the technique, where it is on this board (pattern and
   candidates coloured, the rest dimmed), and what it gives, with a button to apply it (placing a
@@ -154,6 +155,7 @@ GPUI at all (CLI, server, tests, another UI toolkit).
 | `T` or `H` | tactic |
 | `P` or `Esc` | pause (`Esc` also closes the difficulty sheet) |
 | `Enter` / `←` / `Esc` | tactic card: next / back / close |
+| `Enter` / `Esc` | win and game-over dialogs: main button / leave |
 | `F7` | debug builds only: toggle reduced motion |
 | `F8` | debug builds only: play one correct digit (try streaks) |
 | `F9` | debug builds only: fill every open cell but one |
