@@ -17,7 +17,7 @@ pub struct Settings {
     pub mistake_limit: bool,
     pub show_timer: bool,
     pub highlight_same: bool,
-    /// Vibrate on moves (Android; iOS 18+ through the switch-control haptic).
+    /// Vibrate on moves (Android only: iOS has no web vibration API).
     pub haptics: bool,
     /// Keep the screen on while a game is being played.
     pub keep_awake: bool,

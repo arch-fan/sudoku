@@ -169,14 +169,13 @@ mod imp {
             .is_some_and(|v| v.is_truthy())
     }
 
-    /// Android vibrates; iOS 18+ has no vibration API but plays the system
-    /// haptic for a switch control, which index.html toggles off-screen.
+    /// True on touch devices with the Vibration API (Android). iOS has no web
+    /// haptics API, so the setting is hidden there.
     pub fn has_haptics() -> bool {
         js_flag("__hasHaptics")
     }
 
-    /// Must run inside the input event handler that caused it: iOS only plays
-    /// the haptic during a user gesture.
+    /// Vibrates; does nothing where [`has_haptics`] is false.
     pub fn haptic(kind: Haptic) {
         call_js("__haptic", &kind.name().into());
     }
